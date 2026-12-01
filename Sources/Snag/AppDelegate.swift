@@ -275,6 +275,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     PlayerHostView.exitFullScreen()
                     return nil
                 }
+                // Escape closes the Cmd+K search bar and clears its search.
+                if state.quickSearchOpen {
+                    state.closeQuickSearch(clear: true)
+                    return nil
+                }
                 // Escape cancels an inline folder rename, leaving the old name.
                 if state.renamingFolderId != nil {
                     state.renamingFolderId = nil
@@ -312,11 +317,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 if event.keyCode == 33, !typing { state.goBack(); return nil }    // [ — back
                 if event.keyCode == 30, !typing { state.goForward(); return nil } // ] — forward
-                if event.keyCode == 40 { // k — toggle search focus
-                    if self.isTextEditing {
-                        state.blurTextFocus()
+                if event.keyCode == 40 { // k — the search bar over the grid, on and off
+                    if state.quickSearchOpen {
+                        state.closeQuickSearch(clear: false)
                     } else {
-                        state.searchFocusToken &+= 1
+                        state.openQuickSearch()
                     }
                     return nil
                 }

@@ -45,6 +45,13 @@ struct MainView: View {
                     }
                 }
                 .background(Theme.windowBG)
+                .overlay(alignment: .bottom) {
+                    if state.quickSearchOpen {
+                        QuickSearchBar()
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                }
+                .animation(.spring(response: 0.28, dampingFraction: 0.85), value: state.quickSearchOpen)
                 Rectangle().fill(Theme.divider).frame(width: 1)
                 InspectorView()
                     .frame(width: 252)
@@ -1236,5 +1243,57 @@ struct SemanticStatusDot: View {
                 .font(.system(size: 10)).foregroundStyle(.orange)
                 .help("Search by meaning is unavailable: \(why)")
         }
+    }
+}
+
+/// Cmd+K: a search bar floating over the bottom of the grid. Typing filters
+/// the grid live (words and meaning, like the toolbar field it shares its
+/// text with). Return keeps the filter and closes it; Escape clears it.
+struct QuickSearchBar: View {
+    @EnvironmentObject var state: AppState
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.textSecondary)
+            TextField("Search by name, tag, text or what it looks like", text: $state.searchText)
+                .textFieldStyle(.plain)
+                .font(.system(size: 16))
+                .focused($focused)
+                .onSubmit { state.closeQuickSearch(clear: false) }
+            SemanticStatusDot()
+            if !state.searchText.isEmpty {
+                Text(resultLabel)
+                    .font(.system(size: 11.5).monospacedDigit()).foregroundStyle(Theme.textSecondary)
+                    .fixedSize()
+            }
+            HStack(spacing: 4) {
+                keyHint("↩")
+                Text("keep").foregroundStyle(Theme.textSecondary)
+                keyHint("esc")
+                Text("clear").foregroundStyle(Theme.textSecondary)
+            }
+            .font(.system(size: 10.5))
+        }
+        .padding(.horizontal, 16).padding(.vertical, 12)
+        .frame(maxWidth: 620)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
+        .shadow(color: .black.opacity(0.45), radius: 24, y: 10)
+        .padding(.horizontal, 24).padding(.bottom, 22)
+        .onAppear { DispatchQueue.main.async { focused = true } }
+    }
+
+    private var resultLabel: String {
+        let n = state.visibleItems.count
+        return n == 1 ? "1 item" : "\(n) items"
+    }
+
+    private func keyHint(_ k: String) -> some View {
+        Text(k)
+            .font(.system(size: 10, weight: .medium))
+            .padding(.horizontal, 5).padding(.vertical, 1.5)
+            .background(RoundedRectangle(cornerRadius: 4).fill(Color.white.opacity(0.1)))
     }
 }

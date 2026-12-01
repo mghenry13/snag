@@ -112,6 +112,8 @@ final class AppState: ObservableObject {
     @Published var selectedItemId: String? = nil   // primary (drives inspector/preview)
     @Published var selectedItemIds: Set<String> = []
     @Published var searchFocusToken: Int = 0
+    /// The Cmd+K search bar floating over the bottom of the grid.
+    @Published var quickSearchOpen = false
     @Published var searchBlurToken: Int = 0
     @Published var zoom: Double = 200
     @Published var folderFilterText: String = ""
@@ -824,6 +826,20 @@ final class AppState: ObservableObject {
     /// Release keyboard focus from any text field. SwiftUI's private field
     /// editor ignores makeFirstResponder(nil), so force the window to end
     /// editing and park focus on the window itself.
+    /// Cmd+K: a search bar over the grid. It edits the same search as the
+    /// toolbar field, so the grid filters as you type.
+    func openQuickSearch() {
+        previewItemId = nil
+        quickSearchOpen = true
+    }
+
+    /// Return keeps the filter; Escape clears it.
+    func closeQuickSearch(clear: Bool) {
+        quickSearchOpen = false
+        if clear { searchText = "" }
+        blurTextFocus()
+    }
+
     func blurTextFocus() {
         searchBlurToken &+= 1
         // Let SwiftUI process searchFocused = false FIRST, then clear the
