@@ -153,15 +153,14 @@ enum Sounds {
         throw ExportError.failed(lastError?.localizedDescription ?? "Export failed")
     }
 
-    /// Export the sound of each video into ~/Downloads/Snag Audio, named after
+    /// Export the sound of each video into Exports/Audio in the library, named after
     /// its sound when known, and show the files in Finder.
     @MainActor
     static func exportAudio(of items: [Item]) {
         let videos = items.filter { $0.itemType == .video }
         guard !videos.isEmpty else { return }
         let state = AppState.shared
-        let dir = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Snag Audio", isDirectory: true)
+        let dir = Library.exportsDir.appendingPathComponent("Audio", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         Task {
             var made: [URL] = []

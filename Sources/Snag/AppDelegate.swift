@@ -33,6 +33,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.applicationIconImage = icon
         }
         Library.bootstrap()
+        // After a restart that moved the library, say how it went.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { LibraryLocation.reportMove() }
         Library.refreshVideoThumbnailsOnce()
         LinkPreview.backfillOnce()
         _ = Database.shared

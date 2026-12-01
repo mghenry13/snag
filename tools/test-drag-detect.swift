@@ -56,8 +56,9 @@ func check(_ name: String, expect: Bool, plant: () -> Void) {
     print("\(ok ? "PASS" : "FAIL")  \(name): expected \(expect), got \(got)")
 }
 
-let jpg = FileManager.default.homeDirectoryForCurrentUser
-    .appendingPathComponent("Pictures/Snag/files")
+let jpg = URL(fileURLWithPath: UserDefaults(suiteName: "com.mh.snag")?.string(forKey: "snag.libraryPath")
+    ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Pictures/Snag").path)
+    .appendingPathComponent("files")
 let jpgFile = (try? FileManager.default.contentsOfDirectory(at: jpg, includingPropertiesForKeys: nil))?
     .first { $0.pathExtension == "jpg" }
 

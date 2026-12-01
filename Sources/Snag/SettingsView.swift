@@ -78,6 +78,10 @@ struct SettingsView: View {
                             .font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
                     }
 
+                    // Library location
+                    sectionLabel("Library")
+                    LibraryLocationSettings()
+
                     // Search by meaning
                     sectionLabel("Search by Meaning")
                     SemanticSettings()
@@ -295,6 +299,24 @@ struct SemanticSettings: View {
                     Button("Try Again") { semantic.start() }.controlSize(.small)
                 }
             }
+        }
+    }
+}
+
+struct LibraryLocationSettings: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(Library.root.path.replacingOccurrences(of: LibraryLocation.home.path, with: "~"))
+                .font(.system(size: 12, design: .monospaced))
+                .textSelection(.enabled)
+            Text("Your pictures, videos, database and backups, plus exported audio in Exports. Keep it on this Mac, not in iCloud Drive or Dropbox.")
+                .font(.system(size: 11.5)).foregroundStyle(Theme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([Library.root]) }
+                Button("Move Library…") { LibraryLocation.chooseAndMove() }
+            }
+            .controlSize(.small)
         }
     }
 }

@@ -400,6 +400,7 @@ final class APIServer {
             "groupId": item.groupId as Any, "groupIndex": item.groupIndex,
             "soundId": item.soundId as Any,
             "filePath": Library.fileURL(for: item).path,
+            "thumbnailPath": Library.thumbURL(for: item).path,
             "createdAt": ISO8601DateFormatter().string(from: item.createdAt),
         ]
     }
