@@ -68,7 +68,7 @@ enum Platform: String, CaseIterable {
         }
     }
 
-    /// A short badge: brand logos are not ours to ship.
+    /// Letters for where a logo can't be shown (badges use the logos in PlatformIcons.swift).
     var badge: String {
         switch self {
         case .instagram: return "IG"

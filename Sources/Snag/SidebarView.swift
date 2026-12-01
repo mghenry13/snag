@@ -161,10 +161,16 @@ struct SidebarView: View {
                     .foregroundStyle(selected ? .white : Color(white: 0.85))
                     .lineLimit(1).truncationMode(.tail)
                 Spacer(minLength: 4)
-                // Where they post, as small coloured dots.
-                HStack(spacing: 2) {
+                // Where they post, as small logos in each platform's color.
+                HStack(spacing: 3) {
                     ForEach(Array(Set(platforms)).sorted { (Platform.tabOrder.firstIndex(of: $0) ?? 99) < (Platform.tabOrder.firstIndex(of: $1) ?? 99) }, id: \.self) { p in
-                        Circle().fill(Color(hex: p.color)).frame(width: 5, height: 5)
+                        if let icon = p.icon {
+                            Image(nsImage: icon).renderingMode(.template).resizable()
+                                .aspectRatio(contentMode: .fit).frame(width: 9, height: 9)
+                                .foregroundStyle(selected ? .white : Color(hex: p.color))
+                        } else {
+                            Circle().fill(Color(hex: p.color)).frame(width: 5, height: 5)
+                        }
                     }
                 }
                 Text("\(state.count(for: filter))")
