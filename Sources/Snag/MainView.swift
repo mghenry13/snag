@@ -26,6 +26,10 @@ struct MainView: View {
                         AccountHeader(account: account)
                         Rectangle().fill(Theme.divider).frame(height: 1)
                     }
+                    if case .sound(let id) = state.filter, let sound = state.soundsById[id] {
+                        SoundHeader(sound: sound)
+                        Rectangle().fill(Theme.divider).frame(height: 1)
+                    }
                     if case .files(let path) = state.filter {
                         FilesHeader(path: path)
                         Rectangle().fill(Theme.divider).frame(height: 1)
@@ -34,6 +38,8 @@ struct MainView: View {
                         TagCloudView()
                     } else if state.filter == .allAccounts {
                         AccountBrowserView()
+                    } else if state.filter == .allSounds {
+                        SoundBrowserView()
                     } else {
                         GridView()
                     }
@@ -846,6 +852,10 @@ struct ItemMenu: View {
                 SnagReference.copy(state.items.filter { sel.contains($0.id) })
             }
             Button("Export \(sel.count) Items…") { exportItems(Array(sel)) }
+            let videos = state.items.filter { sel.contains($0.id) && $0.itemType == .video }
+            if !videos.isEmpty {
+                Button("Export Audio of \(videos.count) Video\(videos.count == 1 ? "" : "s")") { Sounds.exportAudio(of: videos) }
+            }
             Menu("Move \(sel.count) to Folder") {
                 Button("Uncategorized") { state.moveItems(sel, to: nil) }
                 ForEach(state.folders) { f in
@@ -875,6 +885,12 @@ struct ItemMenu: View {
                       : Library.fileURL(for: item))
             Button("Show in Finder") {
                 NSWorkspace.shared.activateFileViewerSelecting([Library.fileURL(for: item)])
+            }
+            if item.itemType == .video {
+                Button("Export Audio") { Sounds.exportAudio(of: [item]) }
+            }
+            if let sound = state.sound(for: item) {
+                Menu("Sound: \(sound.title)") { SoundMenu(sound: sound) }
             }
             if let s = item.sourceURL, let url = URL(string: s) {
                 Button("Open Source Link") { NSWorkspace.shared.open(url) }

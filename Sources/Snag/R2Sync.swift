@@ -403,6 +403,7 @@ final class R2Sync: ObservableObject {
                ) {
                 LinkMedia.fillNote(result, got.note)
                 Accounts.attach(got.account, toItem: result.item.id)
+                Sounds.attach(got.sound, toItem: result.item.id)
                 return (result, false)
             }
         }

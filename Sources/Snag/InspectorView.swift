@@ -145,6 +145,11 @@ struct InspectorView: View {
                     .background(RoundedRectangle(cornerRadius: 7).fill(Theme.fieldBG))
                 }
 
+                // The song it uses, to reuse with "Use audio"
+                if let sound = state.sound(for: item) {
+                    SoundRow(sound: sound)
+                }
+
                 // Source URL
                 if let src = item.sourceURL {
                     HStack(spacing: 6) {

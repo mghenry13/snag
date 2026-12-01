@@ -270,6 +270,32 @@
     return [...v].sort((a, b) => (b.width || 0) - (a.width || 0))[0]?.url || "";
   }
 
+  // The song or audio the post uses, with its page (where "Use audio" is).
+  // A licensed song's page is named by its cluster id; the poster's own
+  // "original audio" by its asset id.
+  function soundOf(it) {
+    const cm = it.clips_metadata || it.music_metadata ||
+      (it.carousel_media || []).map((n) => n.clips_metadata || n.music_metadata).find(Boolean);
+    if (!cm) return null;
+    const a = cm.music_info?.music_asset_info;
+    if (a && a.title) {
+      const id = a.audio_cluster_id || a.id || "";
+      return { platform: "instagram", id, title: a.title, artist: a.display_artist || "",
+               url: id ? `https://www.instagram.com/reels/audio/${id}/` : "", original: false,
+               cover: a.cover_artwork_thumbnail_uri || "" };
+    }
+    const o = cm.original_sound_info;
+    if (o && o.audio_asset_id) {
+      const user = o.ig_artist?.username || "";
+      return { platform: "instagram", id: String(o.audio_asset_id), title: o.original_audio_title || "Original audio",
+               artist: user ? `@${user}` : "", url: `https://www.instagram.com/reels/audio/${o.audio_asset_id}/`,
+               original: true, cover: "" };
+    }
+    return null;
+  }
+
+  const soundFor = (link) => metaByCode.get(shortcodeOf(link))?.sound || null;
+
   const postCache = new Map(); // shortcode -> {slides, user, …}
   async function fetchPost(code) {
     if (!code) return null;
@@ -296,6 +322,7 @@
       user: it.user?.username || "", name: it.user?.full_name || "",
       avatar: it.user?.hd_profile_pic_url_info?.url || it.user?.profile_pic_url || "",
       caption: it.caption?.text || "",
+      sound: soundOf(it),
     };
     postCache.set(code, post);
     // noteFor, accountFor and itemName read the post from here.
@@ -429,7 +456,7 @@
       const reply = await chrome.runtime.sendMessage({
         type: "save-bytes", dataBase64: btoa(bin), ext,
         name: itemName(link, media.el), sourceURL: url, pageURL: link,
-        note: noteFor(link, media.el), account: accountFor(link, media.el),
+        note: noteFor(link, media.el), account: accountFor(link, media.el), sound: soundFor(link),
       });
       flash(reply && reply.duplicate ? "Already saved"
             : reply && reply.folderName ? `Saved to ${reply.folderName} ✓` : "Saved ✓");
@@ -442,6 +469,7 @@
         const link = linkFor(media.el);
         const reply = await chrome.runtime.sendMessage({
           type: "save-url", url, pageURL: link, note: noteFor(link, media.el), account: accountFor(link, media.el),
+          sound: soundFor(link),
         });
         flash(reply && reply.ok
               ? (reply.folderName ? `Saved to ${reply.folderName} ✓` : "Saved ✓")
@@ -462,6 +490,7 @@
     try {
       const reply = await chrome.runtime.sendMessage({
         type: "save-remote", pageURL: link, note: noteFor(link, el), account: accountFor(link, el),
+        sound: soundFor(link),
         items: slides.map((s, i) => {
           const m = s.url.split("?")[0].match(/\.(jpe?g|png|webp|heic|mp4)$/i);
           const ext = s.kind === "video" ? "mp4"
@@ -485,6 +514,7 @@
     try {
       const reply = await chrome.runtime.sendMessage({
         type: "save-url", url: link, pageURL: link, note: noteFor(link, el), account: accountFor(link, el),
+        sound: soundFor(link),
       });
       flash(!reply || !reply.ok ? "Failed"
             : reply.duplicate ? "Already saved"

@@ -497,6 +497,9 @@ struct DetailsPanel: View {
                 if let profile = state.profile(for: item), let account = state.account(for: item) {
                     accountCard(profile: profile, account: account)
                 }
+                if let sound = state.sound(for: item) {
+                    SoundRow(sound: sound, onGlass: true, beforeShowAll: { commit(item.id) })
+                }
 
                 fieldLabel("Name")
                 glassField {

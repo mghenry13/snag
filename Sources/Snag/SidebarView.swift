@@ -42,6 +42,7 @@ struct SidebarView: View {
                     smartRow(.recent, icon: "clock", label: "Recently Used")
                     smartRow(.random, icon: "shuffle", label: "Random")
                     smartRow(.allTags, icon: "tag", label: "All Tags")
+                    smartRow(.allSounds, icon: "music.note.list", label: "Sounds")
                     smartRow(.trash, icon: "trash", label: "Trash")
 
                     Text(dropTarget == "" ? "Move to top level" : "Folders (\(state.folders.count))")

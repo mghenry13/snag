@@ -244,6 +244,7 @@ final class APIServer {
                         pageURL: body["pageURL"] as? String
                     )
                     Accounts.attach(account, toItem: result.item.id, replace: true)
+                    Sounds.attach(SoundInfo(json: body["sound"]), toItem: result.item.id)
                     // A carousel's slides arrive one request each, sharing a groupId.
                     if let gid = body["groupId"] as? String, !gid.isEmpty {
                         Library.joinGroup(result.item.id, groupId: gid, index: (body["groupIndex"] as? Int) ?? 0)
@@ -279,6 +280,7 @@ final class APIServer {
                                folderId: folderId, sourceURL: urlString, pageURL: pageURL ?? urlString) {
                             LinkMedia.fillNote(result, got.note)
                             Accounts.attach(got.account, toItem: result.item.id)
+                            Sounds.attach(got.sound, toItem: result.item.id)
                             Accounts.attach(account, toItem: result.item.id, replace: true)
                             respond(.json(["id": result.item.id, "duplicate": result.isDuplicate,
                                            "name": result.item.name, "type": result.item.type]))
@@ -333,6 +335,9 @@ final class APIServer {
                     Accounts.fetchAvatarIfMissing(info)
                 }
                 if body.keys.contains("folderId") { item.folderId = body["folderId"] as? String }
+                if let sound = SoundInfo(json: body["sound"]) {
+                    item.soundId = try Database.shared.dbQueue.write { try Sounds.upsert(sound, $0) }
+                }
                 item.modifiedAt = Date()
                 try Database.shared.dbQueue.write { try item.update($0) }
                 if let tags = body["tags"] as? [String] {
@@ -370,6 +375,7 @@ final class APIServer {
             "note": item.note, "colors": item.palette, "rating": item.rating,
             "profileId": item.profileId as Any,
             "groupId": item.groupId as Any, "groupIndex": item.groupIndex,
+            "soundId": item.soundId as Any,
             "filePath": Library.fileURL(for: item).path,
             "createdAt": ISO8601DateFormatter().string(from: item.createdAt),
         ]

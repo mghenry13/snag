@@ -222,6 +222,24 @@ final class Database {
                 }
             }
         }
+        // The song or audio a reel or TikTok uses, so trending sounds can be
+        // found again and reused with the platform's "Use audio".
+        m.registerMigration("v8-sounds") { db in
+            try db.create(table: "sound") { t in
+                t.column("id", .text).primaryKey()
+                t.column("platform", .text).notNull()
+                t.column("title", .text).notNull()
+                t.column("artist", .text).notNull().defaults(to: "")
+                t.column("url", .text)
+                t.column("original", .boolean).notNull().defaults(to: false)
+                t.column("coverURL", .text)
+                t.column("createdAt", .datetime).notNull()
+            }
+            try db.alter(table: "item") { t in
+                t.add(column: "soundId", .text)
+            }
+            try db.create(index: "item_sound", on: "item", columns: ["soundId"])
+        }
         return m
     }
 
