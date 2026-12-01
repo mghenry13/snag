@@ -498,7 +498,7 @@ struct DetailsPanel: View {
                     accountCard(profile: profile, account: account)
                 }
                 if let sound = state.sound(for: item) {
-                    SoundRow(sound: sound, onGlass: true, beforeShowAll: { commit(item.id) })
+                    SoundRow(sound: sound, onGlass: true, beforeShowAll: { commit(item.id) }, video: item)
                 }
 
                 fieldLabel("Name")

@@ -27,6 +27,8 @@ struct SoundRow: View {
     var onGlass = false
     /// Runs before leaving for the sound's videos (the spotlight saves edits).
     var beforeShowAll: () -> Void = {}
+    /// The video it's shown for, which adds an Export Audio button.
+    var video: Item? = nil
 
     var body: some View {
         let count = state.count(for: .sound(sound.id))
@@ -65,6 +67,9 @@ struct SoundRow: View {
                 }
                 .buttonStyle(.plain)
                 .help("Show the \(count) saved videos that use this sound")
+            }
+            if let video, video.itemType == .video {
+                ExportAudioButton(video: video, tint: .white.opacity(0.6))
             }
             if let page = sound.pageURL {
                 Button { NSWorkspace.shared.open(page) } label: {
@@ -385,5 +390,22 @@ struct SoundBrowserView: View {
         let f = RelativeDateTimeFormatter()
         f.unitsStyle = .short
         return f.localizedString(for: d, relativeTo: Date())
+    }
+}
+
+/// Saves the video's sound as an .m4a in the library's Exports/Audio and
+/// shows it in Finder (see Sounds.exportAudio).
+struct ExportAudioButton: View {
+    let video: Item
+    var tint: Color = Theme.textSecondary
+
+    var body: some View {
+        Button { Sounds.exportAudio(of: [video]) } label: {
+            Image(systemName: "square.and.arrow.down")
+                .font(.system(size: 12)).foregroundStyle(tint)
+                .frame(width: 22, height: 22).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Export Audio: save this video's sound as an .m4a")
     }
 }
