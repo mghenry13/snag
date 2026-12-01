@@ -30,7 +30,7 @@ struct SettingsView: View {
     }
 
     private let tools: [(String, String)] = [
-        ("search_items", "Search the library by name, note, tag, or domain"),
+        ("search_items", "Search the library by words or by what things look like"),
         ("get_item", "One item's metadata plus its local file path"),
         ("list_folders", "The folder tree"),
         ("create_folder", "Make a folder (optionally nested)"),
@@ -77,6 +77,10 @@ struct SettingsView: View {
                         Text("Local API running on 127.0.0.1:\(String(APIServer.port))")
                             .font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
                     }
+
+                    // Search by meaning
+                    sectionLabel("Search by Meaning")
+                    SemanticSettings()
 
                     // Chrome extension
                     sectionLabel("Chrome Extension")
@@ -259,4 +263,38 @@ struct SettingsView: View {
             .kerning(0.6)
     }
 
+}
+
+struct SemanticSettings: View {
+    @ObservedObject private var semantic = SemanticSearch.shared
+    @State private var enabled = SemanticSearch.isEnabled
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Toggle("Search by what's in pictures and videos", isOn: $enabled)
+                .font(.system(size: 12.5)).toggleStyle(.switch).controlSize(.small)
+                .onChange(of: enabled) { _, on in semantic.setEnabled(on) }
+            Text("Finds things by what they look like (\"pink gradient\", \"dashboard with charts\") and by the words in them. Runs on this Mac with Apple's MobileCLIP-S2 model, a one-time 200 MB download.")
+                .font(.system(size: 11.5)).foregroundStyle(Theme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            switch semantic.phase {
+            case .off: EmptyView()
+            case .downloading(let p):
+                ProgressView(value: p) { Text("Downloading model… \(Int(p * 100))%").font(.system(size: 11.5)) }
+            case .preparing:
+                Text("Preparing…").font(.system(size: 11.5)).foregroundStyle(Theme.textSecondary)
+            case .indexing(let done, let total):
+                ProgressView(value: Double(done), total: Double(max(total, 1))) {
+                    Text("Indexing \(done) of \(total)").font(.system(size: 11.5))
+                }
+            case .ready:
+                Text("Ready").font(.system(size: 11.5)).foregroundStyle(.green)
+            case .failed(let why):
+                HStack(spacing: 8) {
+                    Text(why).font(.system(size: 11.5)).foregroundStyle(.orange)
+                    Button("Try Again") { semantic.start() }.controlSize(.small)
+                }
+            }
+        }
+    }
 }

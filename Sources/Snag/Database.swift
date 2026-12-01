@@ -240,6 +240,17 @@ final class Database {
             }
             try db.create(index: "item_sound", on: "item", columns: ["soundId"])
         }
+        // Search by meaning: each item's image vectors and the text read from
+        // it (see SemanticSearch.swift).
+        m.registerMigration("v9-semantic-index") { db in
+            try db.create(table: "item_index") { t in
+                t.column("itemId", .text).primaryKey()
+                t.column("version", .text).notNull()
+                t.column("vectors", .blob).notNull()
+                t.column("ocr", .text).notNull().defaults(to: "")
+                t.column("indexedAt", .datetime).notNull()
+            }
+        }
         return m
     }
 

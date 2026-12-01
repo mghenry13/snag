@@ -182,6 +182,7 @@ struct ToolbarView: View {
                         searchFocused = false
                         state.blurTextFocus()
                     }
+                SemanticStatusDot()
                 if !state.searchText.isEmpty {
                     Button { state.searchText = "" } label: {
                         Image(systemName: "xmark.circle.fill")
@@ -1206,5 +1207,34 @@ struct NavArrowButton: NSViewRepresentable {
         context.coordinator.action = action
         b.isEnabled = enabled
         b.alphaValue = enabled ? 1 : 0.4
+    }
+}
+
+/// In the search field: a small sparkle when search by meaning is on, or its
+/// progress while the model downloads or the library is being indexed.
+struct SemanticStatusDot: View {
+    @ObservedObject private var semantic = SemanticSearch.shared
+
+    var body: some View {
+        switch semantic.phase {
+        case .off:
+            EmptyView()
+        case .ready:
+            Image(systemName: "sparkles")
+                .font(.system(size: 10)).foregroundStyle(Theme.textSecondary.opacity(0.7))
+                .help("Searches by meaning and by the text in pictures too")
+        case .downloading(let p):
+            ProgressView(value: p).progressViewStyle(.circular).controlSize(.mini)
+                .help("Downloading the search model: \(Int(p * 100))%")
+        case .preparing:
+            ProgressView().controlSize(.mini).help("Preparing search by meaning")
+        case .indexing(let done, let total):
+            ProgressView(value: Double(done), total: Double(max(total, 1))).progressViewStyle(.circular).controlSize(.mini)
+                .help("Indexing for search by meaning: \(done) of \(total)")
+        case .failed(let why):
+            Image(systemName: "exclamationmark.triangle")
+                .font(.system(size: 10)).foregroundStyle(.orange)
+                .help("Search by meaning is unavailable: \(why)")
+        }
     }
 }

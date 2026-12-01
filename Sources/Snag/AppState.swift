@@ -99,7 +99,16 @@ final class AppState: ObservableObject {
     }
     /// Inside an account: show only what came from one platform (nil = all).
     @Published var accountPlatform: String? = nil { didSet { pruneSelectionToVisible() } }
-    @Published var searchText: String = "" { didSet { pruneSelectionToVisible() } }
+    @Published var searchText: String = "" {
+        didSet {
+            pruneSelectionToVisible()
+            if searchText != oldValue { searchTextChangedForSemantic() }
+        }
+    }
+    /// Items matching the search by meaning, with their scores, for the query
+    /// in `semanticQuery` (see SemanticSearch.swift).
+    @Published private(set) var semanticHits: [String: Float] = [:]
+    private(set) var semanticQuery = ""
     @Published var selectedItemId: String? = nil   // primary (drives inspector/preview)
     @Published var selectedItemIds: Set<String> = []
     @Published var searchFocusToken: Int = 0
@@ -438,21 +447,56 @@ final class AppState: ObservableObject {
         case .url: base = base.filter { $0.itemType == .url }
         }
         let q = searchText.trimmingCharacters(in: .whitespaces).lowercased()
+        var hits: [String: Float] = [:]
+        var keywordIds = Set<String>()
         if !q.isEmpty {
+            let words = q.split(whereSeparator: \.isWhitespace).map(String.init)
+            let ocr = MainActor.assumeIsolated { SemanticSearch.shared.ocr }
+            hits = semanticQuery == q ? semanticHits : [:]
             base = base.filter { item in
-                item.name.lowercased().contains(q)
-                    || item.note.lowercased().contains(q)
-                    || (item.domain ?? "").lowercased().contains(q)
-                    || (tagsByItem[item.id] ?? []).contains { $0.lowercased().contains(q) }
-                    || (profile(for: item).map {
-                        $0.displayName.lowercased().contains(q) || $0.handle.lowercased().contains(q)
-                            || (accountsById[$0.accountId]?.name.lowercased().contains(q) ?? false)
-                    } ?? false)
+                let hay = searchHaystack(item, ocr: ocr)
+                if words.allSatisfy({ hay.contains($0) }) { keywordIds.insert(item.id); return true }
+                return hits[item.id] != nil
+            }
+            if !keywordIds.isEmpty {
+                let strong = SemanticSearch.strongScore
+                base = base.filter { keywordIds.contains($0.id) || (hits[$0.id] ?? 0) >= strong }
             }
         }
         if filter != .trash { base = collapsingGroups(base) }
         base = sorted(base)
+        // Searching by meaning: the items the words appear in first (in the
+        // chosen order), then the rest by how well they match.
+        if !hits.isEmpty {
+            let kw = base.filter { keywordIds.contains($0.id) }
+            let rest = base.filter { !keywordIds.contains($0.id) }
+                .sorted { (hits[$0.id] ?? 0) > (hits[$1.id] ?? 0) }
+            base = kw + rest
+        }
         return base
+    }
+
+    /// Everything the search box matches words against, lowercased.
+    private func searchHaystack(_ item: Item, ocr: [String: String]) -> String {
+        var parts = [item.name, item.note, item.domain ?? ""]
+        parts += tagsByItem[item.id] ?? []
+        if let p = profile(for: item) {
+            parts += [p.displayName, p.handle, accountsById[p.accountId]?.name ?? ""]
+        }
+        if let s = sound(for: item) { parts += [s.title, s.artist] }
+        if let t = ocr[item.id] { parts.append(t) }
+        return parts.joined(separator: "\n").lowercased()
+    }
+
+    func searchTextChangedForSemantic() {
+        let text = searchText.lowercased()
+        MainActor.assumeIsolated {
+            SemanticSearch.shared.query(text) { [weak self] q, hits in
+                guard let self else { return }
+                self.semanticQuery = q
+                self.semanticHits = hits
+            }
+        }
     }
 
     // MARK: - Carousel groups

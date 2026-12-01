@@ -39,7 +39,7 @@ let tools: [[String: Any]] = [
     ["name": "search_items",
      "description": "Search the Snag library. Returns item metadata including local file paths.",
      "inputSchema": schema([
-        "query": ["type": "string", "description": "Text matched against name, note, and source domain"],
+        "query": ["type": "string", "description": "Words matched against name, note, source domain and the text in pictures, then items that match by meaning (describe what it looks like, e.g. \"pink gradient\" or \"dashboard with charts\"), best first"],
         "folderId": ["type": "string", "description": "Limit to one folder"],
         "limit": ["type": "integer", "description": "Max results, default 25"],
      ])],

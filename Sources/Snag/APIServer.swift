@@ -195,10 +195,20 @@ final class APIServer {
                 if let folderId = q["folderId"] { items = items.filter { $0.folderId == folderId } }
                 if let profileId = q["profileId"] { items = items.filter { $0.profileId == profileId } }
                 if let query = q["query"]?.lowercased(), !query.isEmpty {
-                    items = items.filter {
-                        $0.name.lowercased().contains(query) || $0.note.lowercased().contains(query)
-                            || ($0.domain ?? "").lowercased().contains(query)
+                    let words = query.split(whereSeparator: \.isWhitespace).map(String.init)
+                    let ocr = AppState.runOnMain { MainActor.assumeIsolated { SemanticSearch.shared.ocr } }
+                    let keyword = items.filter { item in
+                        let hay = [item.name, item.note, item.domain ?? "", ocr[item.id] ?? ""]
+                            .joined(separator: "\n").lowercased()
+                        return words.allSatisfy { hay.contains($0) }
                     }
+                    // Then what matches by meaning, best first (see SemanticSearch.swift).
+                    var hits = Self.semanticMatches(query)
+                    if !keyword.isEmpty { hits = hits.filter { $0.value >= SemanticSearch.strongScore } }
+                    let kwIds = Set(keyword.map(\.id))
+                    let byMeaning = items.filter { hits[$0.id] != nil && !kwIds.contains($0.id) }
+                        .sorted { hits[$0.id]! > hits[$1.id]! }
+                    items = keyword + byMeaning
                 }
                 // Negative values crashed the app (dropFirst/prefix trap on
                 // them, even in release builds), and an <img> tag on any web
@@ -364,6 +374,19 @@ final class APIServer {
         } catch {
             respond(.error(500, error.localizedDescription))
         }
+    }
+
+    /// Waits (off the main thread) for the meaning matches of a query;
+    /// empty when search by meaning is off or not ready.
+    static func semanticMatches(_ query: String) -> [String: Float] {
+        let sem = DispatchSemaphore(value: 0)
+        var out: [String: Float] = [:]
+        Task { @MainActor in
+            out = await SemanticSearch.shared.matches(for: query)
+            sem.signal()
+        }
+        _ = sem.wait(timeout: .now() + 5)
+        return out
     }
 
     static func itemJSON(_ item: Item) -> [String: Any] {

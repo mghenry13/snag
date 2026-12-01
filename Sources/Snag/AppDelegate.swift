@@ -44,6 +44,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Accounts.fetchMissingAvatars()
         }
 
+        // Search by meaning: loads (or first downloads) the model, then
+        // indexes anything not indexed yet, in the background.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { SemanticSearch.shared.start() }
+
         // Optional cloud backup: only runs when R2 credentials are saved.
         if R2Sync.Config.load().isComplete {
             Task.detached(priority: .background) {
