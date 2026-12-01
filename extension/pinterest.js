@@ -120,9 +120,16 @@
     if (!images) return "";
     if (images.orig && images.orig.url) return images.orig.url;
     if (images.originals && images.originals.url) return images.originals.url;
+    return sizedImage(images);
+  }
+
+  // The biggest sized copy, never the original. Pinterest always serves
+  // these, so it is the fallback when an original's address is wrong.
+  function sizedImage(images) {
     let best = "", w = 0;
-    for (const v of Object.values(images)) {
-      if (v && v.url && (v.width || 0) >= w) { w = v.width || 0; best = v.url; }
+    for (const [k, v] of Object.entries(images || {})) {
+      if (k === "orig" || k === "originals" || !v || !v.url || v.url.includes("/originals/")) continue;
+      if ((v.width || 0) >= w) { w = v.width || 0; best = v.url; }
     }
     return best;
   }
@@ -147,27 +154,40 @@
   // pin's one video or picture.
   function filesOf(d) {
     const out = [];
-    const add = (url, kind) => { if (url && !out.some((f) => f.url === url)) out.push({ url, ext: extOf(url, kind === "video" ? "mp4" : "jpg") }); };
+    const add = (url, kind, fallbackURL) => {
+      if (!url || out.some((f) => f.url === url)) return;
+      out.push({ url, ext: extOf(url, kind === "video" ? "mp4" : "jpg"),
+                 fallbackURL: fallbackURL && fallbackURL !== url ? fallbackURL : undefined });
+    };
+    // An original, with the biggest sized copy to fall back on.
+    const addImage = (images) => add(bestImage(images), "image", sizedImage(images));
 
     const pages = d.story_pin_data && d.story_pin_data.pages;
     if (Array.isArray(pages) && pages.length) {
-      for (const page of pages) {
-        for (const b of page.blocks || []) {
-          const v = b.video && bestVideo(b.video.video_list);
-          if (v) add(v, "video");
-          else if (b.image) add(bestImage(b.image.images), "image");
-        }
+      const blocks = pages.flatMap((p) => p.blocks || []);
+      const images = blocks.filter((b) => b.image && !(b.video && bestVideo(b.video.video_list)));
+      // An idea pin with one picture: its block's "originals" address can
+      // name the wrong file type (.jpg for a .png original), which Pinterest
+      // refuses. The pin's own picture has the right one.
+      if (blocks.length === 1 && images.length === 1 && d.images && d.images.orig && d.images.orig.url) {
+        add(d.images.orig.url, "image", sizedImage(images[0].image.images) || sizedImage(d.images));
+        return out;
+      }
+      for (const b of blocks) {
+        const v = b.video && bestVideo(b.video.video_list);
+        if (v) add(v, "video");
+        else if (b.image) addImage(b.image.images);
       }
       if (out.length) return out;
     }
     const slots = d.carousel_data && d.carousel_data.carousel_slots;
     if (Array.isArray(slots) && slots.length > 1) {
-      for (const s of slots) add(bestImage(s.images), "image");
+      for (const s of slots) addImage(s.images);
       if (out.length) return out;
     }
     const v = d.videos && bestVideo(d.videos.video_list);
     if (v) add(v, "video");
-    else add(bestImage(d.images), "image");
+    else addImage(d.images);
     return out;
   }
 
