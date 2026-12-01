@@ -249,6 +249,15 @@
         "unsplash.js"
       ],
       "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://startups.gallery/*"
+      ],
+      "js": [
+        "startups-gallery.js"
+      ],
+      "run_at": "document_idle"
     }
   ]
 }
