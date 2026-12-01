@@ -87,6 +87,8 @@ enum LinkMedia {
         let note: String?
         /// Who posted it, for the item's account.
         let account: AccountInfo?
+        /// The track it uses, when yt-dlp names one.
+        var sound: SoundInfo? = nil
         /// Temporary directory holding the download. The caller deletes it.
         let dir: URL
     }
@@ -142,12 +144,14 @@ enum LinkMedia {
         var title: String?
         var note: String?
         var account: AccountInfo?
+        var sound: SoundInfo?
         if let info = all.first(where: { $0.lastPathComponent.hasSuffix(".info.json") }),
            let data = try? Data(contentsOf: info),
            let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
             title = (obj["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
             note = Self.note(from: obj, link: urlString)
             account = AccountInfo.from(ytdlp: obj, link: urlString)
+            sound = SoundInfo.from(ytdlp: obj, link: urlString)
         }
 
         let skip = [".json", ".log", ".part", ".ytdl"]
@@ -157,7 +161,7 @@ enum LinkMedia {
             try? fm.removeItem(at: dir)
             throw Failure.toolFailed(0, log)
         }
-        return Fetched(fileURL: media, title: title, note: note, account: account, dir: dir)
+        return Fetched(fileURL: media, title: title, note: note, account: account, sound: sound, dir: dir)
     }
 
     /// The pictures in a post that has no video: an Instagram photo, or every

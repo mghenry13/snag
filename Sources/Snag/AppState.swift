@@ -7,6 +7,12 @@ enum SidebarFilter: Hashable {
     case all, uncategorized, untagged, recent, random, allTags, trash
     case folder(String)
     case account(String)
+    /// Every account, as cards to browse (AccountBrowserView).
+    case allAccounts
+    /// Videos that use one sound (see Sounds.swift).
+    case sound(String)
+    /// Every sound saved videos use, as a list to browse (SoundBrowserView).
+    case allSounds
     /// A folder on disk, browsed without importing (see FilesBrowser.swift).
     case files(String)
 }
@@ -71,6 +77,10 @@ final class AppState: ObservableObject {
     private(set) var groupMembers: [String: [Item]] = [:]
     private(set) var profilesById: [String: Profile] = [:]
     private(set) var profilesByAccount: [String: [Profile]] = [:]
+    /// Sounds used by at least one item, most used first.
+    @Published var sounds: [Sound] = []
+    private(set) var soundsById: [String: Sound] = [:]
+    private(set) var soundCounts: [String: Int] = [:]
 
     // Changing what's shown drops selected items that are no longer visible.
     // Otherwise Delete, ratings, bulk moves and multi-drag acted on items left
@@ -89,10 +99,21 @@ final class AppState: ObservableObject {
     }
     /// Inside an account: show only what came from one platform (nil = all).
     @Published var accountPlatform: String? = nil { didSet { pruneSelectionToVisible() } }
-    @Published var searchText: String = "" { didSet { pruneSelectionToVisible() } }
+    @Published var searchText: String = "" {
+        didSet {
+            pruneSelectionToVisible()
+            if searchText != oldValue { searchTextChangedForSemantic() }
+        }
+    }
+    /// Items matching the search by meaning, with their scores, for the query
+    /// in `semanticQuery` (see SemanticSearch.swift).
+    @Published private(set) var semanticHits: [String: Float] = [:]
+    private(set) var semanticQuery = ""
     @Published var selectedItemId: String? = nil   // primary (drives inspector/preview)
     @Published var selectedItemIds: Set<String> = []
     @Published var searchFocusToken: Int = 0
+    /// The Cmd+K search bar floating over the bottom of the grid.
+    @Published var quickSearchOpen = false
     @Published var searchBlurToken: Int = 0
     @Published var zoom: Double = 200
     @Published var folderFilterText: String = ""
@@ -227,14 +248,15 @@ final class AppState: ObservableObject {
 
     func reload() {
         do {
-            let (f, i, t, tags, itemTags, accts, profs): ([Folder], [Item], [Item], [Tag], [ItemTag], [Account], [Profile]) = try Database.shared.dbQueue.read { db in
+            let (f, i, t, tags, itemTags, accts, profs, snds): ([Folder], [Item], [Item], [Tag], [ItemTag], [Account], [Profile], [Sound]) = try Database.shared.dbQueue.read { db in
                 (try Folder.order(Column("position"), Column("name")).fetchAll(db),
                  try Item.filter(Column("deletedAt") == nil).order(Column("createdAt").desc).fetchAll(db),
                  try Item.filter(Column("deletedAt") != nil).order(Column("deletedAt").desc).fetchAll(db),
                  try Tag.order(Column("name")).fetchAll(db),
                  try ItemTag.fetchAll(db),
                  try Account.fetchAll(db),
-                 try Profile.fetchAll(db))
+                 try Profile.fetchAll(db),
+                 try Sound.fetchAll(db))
             }
             folders = f
             items = i
@@ -253,8 +275,13 @@ final class AppState: ObservableObject {
             profilesByAccount = Dictionary(grouping: profs, by: \.accountId).mapValues { ps in
                 ps.sorted { (Platform.tabOrder.firstIndex(of: $0.platformInfo) ?? 99) < (Platform.tabOrder.firstIndex(of: $1.platformInfo) ?? 99) }
             }
+            soundsById = Dictionary(uniqueKeysWithValues: snds.map { ($0.id, $0) })
             recentFolderIds = UserDefaults.standard.stringArray(forKey: "snag.recentFolders") ?? []
             rebuildCounts()
+            sounds = snds.filter { (soundCounts[$0.id] ?? 0) > 0 }.sorted {
+                let a = soundCounts[$0.id] ?? 0, b = soundCounts[$1.id] ?? 0
+                return a != b ? a > b : $0.createdAt > $1.createdAt
+            }
             // Only accounts that still have something in the library.
             accounts = accts.filter { (accountCounts[$0.id] ?? 0) > 0 }.sorted {
                 let a = accountCounts[$0.id] ?? 0, b = accountCounts[$1.id] ?? 0
@@ -312,6 +339,16 @@ final class AppState: ObservableObject {
     func account(for item: Item) -> Account? { profile(for: item).flatMap { accountsById[$0.accountId] } }
     func profiles(of accountId: String) -> [Profile] { profilesByAccount[accountId] ?? [] }
 
+    /// The sound the item uses; for a carousel, any slide's.
+    func sound(for item: Item) -> Sound? {
+        if let id = item.soundId { return soundsById[id] }
+        guard let g = item.groupId else { return nil }
+        return groupMembers[g]?.lazy.compactMap { $0.soundId.flatMap { self.soundsById[$0] } }.first
+    }
+
+    /// Items that use the sound, newest first.
+    func items(using soundId: String) -> [Item] { items.filter { $0.soundId == soundId } }
+
     /// The account's picture: its first profile, in tab order, that has one.
     func avatarFile(of accountId: String) -> String? {
         profiles(of: accountId).first { $0.avatarFile != nil }?.avatarFile
@@ -331,6 +368,14 @@ final class AppState: ObservableObject {
         untaggedCount = 0
         var perAccount: [String: Int] = [:]
         var perProfile: [String: Int] = [:]
+        var perSound: [String: Int] = [:]
+        // A carousel is one post however many slides carry the sound.
+        var counted = Set<String>()
+        for it in items {
+            guard let sid = it.soundId, counted.insert(sid + "|" + (it.groupId ?? it.id)).inserted else { continue }
+            perSound[sid, default: 0] += 1
+        }
+        soundCounts = perSound
         for it in items where isCover(it) {
             if let pid = it.profileId {
                 perProfile[pid, default: 0] += 1
@@ -364,6 +409,9 @@ final class AppState: ObservableObject {
         case .trash: return trashed.count
         case .folder(let id): return folderCounts[id] ?? 0
         case .account(let id): return accountCounts[id] ?? 0
+        case .allAccounts: return accounts.count
+        case .sound(let id): return soundCounts[id] ?? 0
+        case .allSounds: return sounds.count
         case .files: return fileItems.count
         }
     }
@@ -388,6 +436,8 @@ final class AppState: ObservableObject {
             let pids = Set(profiles(of: id).filter { accountPlatform == nil || $0.platform == accountPlatform }.map(\.id))
             base = items.filter { $0.profileId.map(pids.contains) ?? false }
         case .files: base = fileItems
+        case .allAccounts, .allSounds: base = []
+        case .sound(let id): base = items.filter { $0.soundId == id }
         }
         if minRating > 0, !isFilesFilter {
             base = base.filter { $0.rating >= minRating }
@@ -399,21 +449,56 @@ final class AppState: ObservableObject {
         case .url: base = base.filter { $0.itemType == .url }
         }
         let q = searchText.trimmingCharacters(in: .whitespaces).lowercased()
+        var hits: [String: Float] = [:]
+        var keywordIds = Set<String>()
         if !q.isEmpty {
+            let words = q.split(whereSeparator: \.isWhitespace).map(String.init)
+            let ocr = MainActor.assumeIsolated { SemanticSearch.shared.ocr }
+            hits = semanticQuery == q ? semanticHits : [:]
             base = base.filter { item in
-                item.name.lowercased().contains(q)
-                    || item.note.lowercased().contains(q)
-                    || (item.domain ?? "").lowercased().contains(q)
-                    || (tagsByItem[item.id] ?? []).contains { $0.lowercased().contains(q) }
-                    || (profile(for: item).map {
-                        $0.displayName.lowercased().contains(q) || $0.handle.lowercased().contains(q)
-                            || (accountsById[$0.accountId]?.name.lowercased().contains(q) ?? false)
-                    } ?? false)
+                let hay = searchHaystack(item, ocr: ocr)
+                if words.allSatisfy({ hay.contains($0) }) { keywordIds.insert(item.id); return true }
+                return hits[item.id] != nil
+            }
+            if !keywordIds.isEmpty {
+                let strong = SemanticSearch.strongScore
+                base = base.filter { keywordIds.contains($0.id) || (hits[$0.id] ?? 0) >= strong }
             }
         }
         if filter != .trash { base = collapsingGroups(base) }
         base = sorted(base)
+        // Searching by meaning: the items the words appear in first (in the
+        // chosen order), then the rest by how well they match.
+        if !hits.isEmpty {
+            let kw = base.filter { keywordIds.contains($0.id) }
+            let rest = base.filter { !keywordIds.contains($0.id) }
+                .sorted { (hits[$0.id] ?? 0) > (hits[$1.id] ?? 0) }
+            base = kw + rest
+        }
         return base
+    }
+
+    /// Everything the search box matches words against, lowercased.
+    private func searchHaystack(_ item: Item, ocr: [String: String]) -> String {
+        var parts = [item.name, item.note, item.domain ?? ""]
+        parts += tagsByItem[item.id] ?? []
+        if let p = profile(for: item) {
+            parts += [p.displayName, p.handle, accountsById[p.accountId]?.name ?? ""]
+        }
+        if let s = sound(for: item) { parts += [s.title, s.artist] }
+        if let t = ocr[item.id] { parts.append(t) }
+        return parts.joined(separator: "\n").lowercased()
+    }
+
+    func searchTextChangedForSemantic() {
+        let text = searchText.lowercased()
+        MainActor.assumeIsolated {
+            SemanticSearch.shared.query(text) { [weak self] q, hits in
+                guard let self else { return }
+                self.semanticQuery = q
+                self.semanticHits = hits
+            }
+        }
     }
 
     // MARK: - Carousel groups
@@ -673,6 +758,9 @@ final class AppState: ObservableObject {
         case .trash: return "Trash"
         case .folder(let id): return folders.first { $0.id == id }?.name ?? "Folder"
         case .account(let id): return accountsById[id]?.name ?? "Account"
+        case .allAccounts: return "All Accounts"
+        case .sound(let id): return soundsById[id]?.title ?? "Sound"
+        case .allSounds: return "Sounds"
         case .files(let path):
             return FileLocations.displayName(path)
         }
@@ -738,6 +826,20 @@ final class AppState: ObservableObject {
     /// Release keyboard focus from any text field. SwiftUI's private field
     /// editor ignores makeFirstResponder(nil), so force the window to end
     /// editing and park focus on the window itself.
+    /// Cmd+K: a search bar over the grid. It edits the same search as the
+    /// toolbar field, so the grid filters as you type.
+    func openQuickSearch() {
+        previewItemId = nil
+        quickSearchOpen = true
+    }
+
+    /// Return keeps the filter; Escape clears it.
+    func closeQuickSearch(clear: Bool) {
+        quickSearchOpen = false
+        if clear { searchText = "" }
+        blurTextFocus()
+    }
+
     func blurTextFocus() {
         searchBlurToken &+= 1
         // Let SwiftUI process searchFocused = false FIRST, then clear the
@@ -762,8 +864,32 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// Where a Shift-click range starts: the last item clicked without Shift.
+    var selectionAnchor: String? = nil
+
+    /// A click on a card or row: Shift selects the run from the last clicked
+    /// item to this one (adding to the selection with Command too), Command
+    /// adds or removes one item, a plain click selects just this one.
+    func click(_ id: String) {
+        let flags = NSApp.currentEvent?.modifierFlags ?? []
+        if flags.contains(.shift) {
+            let order = visibleItems
+            if let anchor = selectionAnchor ?? selectedItemId,
+               let a = order.firstIndex(where: { $0.id == anchor }),
+               let b = order.firstIndex(where: { $0.id == id }) {
+                blurTextFocus()
+                let run = Set(order[min(a, b)...max(a, b)].map(\.id))
+                selectedItemIds = flags.contains(.command) ? selectedItemIds.union(run) : run
+                selectedItemId = id
+                return
+            }
+        }
+        select(id, additive: flags.contains(.command) || flags.contains(.shift))
+    }
+
     func select(_ id: String, additive: Bool) {
         blurTextFocus()
+        selectionAnchor = id
         if additive {
             if selectedItemIds.contains(id) {
                 selectedItemIds.remove(id)

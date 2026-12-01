@@ -33,6 +33,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.applicationIconImage = icon
         }
         Library.bootstrap()
+        // After a restart that moved the library, say how it went.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { LibraryLocation.reportMove() }
         Library.refreshVideoThumbnailsOnce()
         LinkPreview.backfillOnce()
         _ = Database.shared
@@ -43,6 +45,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Pictures for accounts saved before they had one.
             Accounts.fetchMissingAvatars()
         }
+
+        // Search by meaning: loads (or first downloads) the model, then
+        // indexes anything not indexed yet, in the background.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { SemanticSearch.shared.start() }
 
         // Optional cloud backup: only runs when R2 credentials are saved.
         if R2Sync.Config.load().isComplete {
@@ -271,6 +277,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     PlayerHostView.exitFullScreen()
                     return nil
                 }
+                // Escape closes the Cmd+K search bar and clears its search.
+                if state.quickSearchOpen {
+                    state.closeQuickSearch(clear: true)
+                    return nil
+                }
                 // Escape cancels an inline folder rename, leaving the old name.
                 if state.renamingFolderId != nil {
                     state.renamingFolderId = nil
@@ -308,11 +319,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 if event.keyCode == 33, !typing { state.goBack(); return nil }    // [ — back
                 if event.keyCode == 30, !typing { state.goForward(); return nil } // ] — forward
-                if event.keyCode == 40 { // k — toggle search focus
-                    if self.isTextEditing {
-                        state.blurTextFocus()
+                if event.keyCode == 40 { // k — the search bar over the grid, on and off
+                    if state.quickSearchOpen {
+                        state.closeQuickSearch(clear: false)
                     } else {
-                        state.searchFocusToken &+= 1
+                        state.openQuickSearch()
                     }
                     return nil
                 }
@@ -321,6 +332,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if typing { return event } // typing in a field
             switch event.keyCode {
             case 49: // space
+                // A video in the preview: play and pause it (from the start
+                // again once it has ended). Escape or G closes the preview.
+                if state.previewItemId != nil, state.previewItem?.itemType == .video,
+                   PreviewPlayback.toggle() {
+                    return nil
+                }
                 state.togglePreview(); return nil
             case 5: // g — back to the grid
                 if state.previewItemId != nil {

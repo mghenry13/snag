@@ -1,4 +1,8 @@
 import json, os, random, sqlite3, struct, time, urllib.request, zlib, base64
+import subprocess as _sp
+# The library folder (Settings > Library), ~/Pictures/Snag for older installs.
+LIB = (_sp.run(["defaults", "read", "com.mh.snag", "snag.libraryPath"], capture_output=True, text=True).stdout.strip()
+       or os.path.expanduser("~/Pictures/Snag"))
 
 API = "http://127.0.0.1:41777"
 
@@ -52,13 +56,13 @@ rss = os.popen("ps -axo rss,comm | grep 'Snag.app' | grep -v grep | head -1").re
 print(f"app memory under load: {int(rss[0])//1024}MB")
 
 # cleanup: EXACT ids only
-db = sqlite3.connect(os.path.expanduser("~/Pictures/Snag/library.sqlite"))
+db = sqlite3.connect(LIB + "/library.sqlite")
 removed = 0
 for id_ in ids:
     row = db.execute("SELECT ext FROM item WHERE id = ?", (id_,)).fetchone()
     if not row:
         continue
-    for p in (f"~/Pictures/Snag/files/{id_}.{row[0]}", f"~/Pictures/Snag/thumbnails/{id_}.png"):
+    for p in (f"{LIB}/files/{id_}.{row[0]}", f"{LIB}/thumbnails/{id_}.png"):
         try: os.remove(os.path.expanduser(p))
         except FileNotFoundError: pass
     db.execute("DELETE FROM item WHERE id = ?", (id_,))

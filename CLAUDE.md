@@ -33,7 +33,7 @@ Requires Xcode / the command line tools, macOS 14+.
 - Always run the app from `/Applications`, not from `build/`, so the Sparkle updater keeps working.
 - **Sparkle caveat:** the installed app checks Michael's appcast and can update itself to his latest `main` release, which replaces a locally built `rc-main` build. Rebuild with `./build.sh run` after an update, or turn off automatic updates in the app.
 - The local API is at `http://127.0.0.1:41777` and is only up while the app is running.
-- Library data is in `~/Pictures/Snag/`. Do not delete anything there by hand while the app is running.
+- Library data is in `~/Snag/` (older installs: `~/Pictures/Snag/` until moved with Settings > Library > Move Library…; the current path is in `defaults read com.mh.snag snag.libraryPath`). Do not delete anything there by hand while the app is running.
 
 ## Layout
 

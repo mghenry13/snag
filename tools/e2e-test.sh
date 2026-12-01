@@ -2,6 +2,8 @@
 # Snag end-to-end test suite: API, imports, dedupe, MCP, integrity, perf.
 # Run while Snag.app is running. Cleans up everything it creates.
 API="http://127.0.0.1:41777"
+# The library folder (Settings > Library), ~/Pictures/Snag for older installs.
+SNAG_LIB=$(defaults read com.mh.snag snag.libraryPath 2>/dev/null || echo "$HOME/Pictures/Snag"); export SNAG_LIB
 PASS=0; FAIL=0
 ok()   { PASS=$((PASS+1)); echo "PASS  $1"; }
 bad()  { FAIL=$((FAIL+1)); echo "FAIL  $1"; }
@@ -112,26 +114,26 @@ G=$(curl -s "$API/items?query=__capture_test")
 [[ "$G" == "[]" ]] && ok "deleted item gone from list" || bad "deleted item still listed"
 
 echo "=== 10. Integrity ==="
-DBQ() { sqlite3 ~/Pictures/Snag/library.sqlite "$1"; }
+DBQ() { sqlite3 "$SNAG_LIB"/library.sqlite "$1"; }
 ORPHAN_ROWS=$(DBQ "SELECT COUNT(*) FROM item WHERE deletedAt IS NULL" )
-FILES=$(ls ~/Pictures/Snag/files | wc -l | tr -d ' ')
+FILES=$(ls "$SNAG_LIB"/files | wc -l | tr -d ' ')
 echo "      items(live)=$ORPHAN_ROWS files-on-disk=$FILES (files >= live items expected: trash keeps files)"
 MISSING=$(python3 - <<'EOF'
 import sqlite3, os
-db = sqlite3.connect(os.path.expanduser("~/Pictures/Snag/library.sqlite"))
+db = sqlite3.connect(os.environ["SNAG_LIB"] + "/library.sqlite")
 missing = 0
 for id_, ext in db.execute("SELECT id, ext FROM item WHERE deletedAt IS NULL"):
-    if not os.path.exists(os.path.expanduser(f"~/Pictures/Snag/files/{id_}.{ext}")): missing += 1
+    if not os.path.exists((f"{os.environ['SNAG_LIB']}/files/{id_}.{ext}")): missing += 1
 print(missing)
 EOF
 )
 [[ "$MISSING" == "0" ]] && ok "every live item has its file on disk" || bad "$MISSING live items missing files"
 THUMBLESS=$(python3 - <<'EOF'
 import sqlite3, os
-db = sqlite3.connect(os.path.expanduser("~/Pictures/Snag/library.sqlite"))
+db = sqlite3.connect(os.environ["SNAG_LIB"] + "/library.sqlite")
 n = 0
 for (id_,) in db.execute("SELECT id FROM item WHERE deletedAt IS NULL AND type != 'url'"):
-    if not os.path.exists(os.path.expanduser(f"~/Pictures/Snag/thumbnails/{id_}.png")): n += 1
+    if not os.path.exists((f"{os.environ['SNAG_LIB']}/thumbnails/{id_}.png")): n += 1
 print(n)
 EOF
 )
@@ -165,7 +167,7 @@ python3 - "$FID" "$ID1" "$ID2" "$ID3" <<'EOF'
 import sqlite3, os, sys
 fid = sys.argv[1]
 ids = [i for i in sys.argv[2:] if i]
-db = sqlite3.connect(os.path.expanduser("~/Pictures/Snag/library.sqlite"))
+db = sqlite3.connect(os.environ["SNAG_LIB"] + "/library.sqlite")
 # SAFETY: delete ONLY the exact ids this run created. Never name patterns --
 # a LIKE with underscores once deleted the whole library (underscore = wildcard).
 assert len(ids) <= 3, "unexpected id count"
@@ -173,7 +175,7 @@ removed = 0
 for id_ in ids:
     row = db.execute("SELECT ext FROM item WHERE id = ?", (id_,)).fetchone()
     if not row: continue
-    for path in (f"~/Pictures/Snag/files/{id_}.{row[0]}", f"~/Pictures/Snag/thumbnails/{id_}.png"):
+    for path in (f"{os.environ['SNAG_LIB']}/files/{id_}.{row[0]}", f"{os.environ['SNAG_LIB']}/thumbnails/{id_}.png"):
         try: os.remove(os.path.expanduser(path))
         except FileNotFoundError: pass
     db.execute("DELETE FROM item_tag WHERE itemId = ?", (id_,))
@@ -186,7 +188,7 @@ print(f"      removed {removed} test items + test folder")
 EOF
 # poke the app so it reloads state after the direct DB cleanup
 CLEAN=$(curl -s -X POST "$API/folders" -H 'Content-Type: application/json' -d '{"name":"__poke"}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
-sqlite3 ~/Pictures/Snag/library.sqlite "DELETE FROM folder WHERE id = '$CLEAN';"
+sqlite3 "$SNAG_LIB"/library.sqlite "DELETE FROM folder WHERE id = '$CLEAN';"
 curl -s "$API/health" > /dev/null
 
 echo ""

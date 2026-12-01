@@ -37,12 +37,23 @@ struct PlatformBadge: View {
     var height: CGFloat = 14
 
     var body: some View {
-        Text(platform.badge)
-            .font(.system(size: height * 0.55, weight: .bold))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 3)
-            .frame(minWidth: height + 2, minHeight: height)
-            .background(RoundedRectangle(cornerRadius: 3.5).fill(Color(hex: platform.color)))
+        ZStack {
+            RoundedRectangle(cornerRadius: height * 0.26).fill(Color(hex: platform.color))
+            if let icon = platform.icon {
+                Image(nsImage: icon)
+                    .renderingMode(.template)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .foregroundStyle(.white)
+                    .padding(height * 0.2)
+            } else {
+                Text(platform.badge)
+                    .font(.system(size: height * 0.55, weight: .bold))
+                    .foregroundStyle(.white)
+            }
+        }
+        .frame(width: height + 2, height: height + 2)
+        .help(platform.label)
     }
 }
 

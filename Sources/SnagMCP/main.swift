@@ -39,7 +39,7 @@ let tools: [[String: Any]] = [
     ["name": "search_items",
      "description": "Search the Snag library. Returns item metadata including local file paths.",
      "inputSchema": schema([
-        "query": ["type": "string", "description": "Text matched against name, note, and source domain"],
+        "query": ["type": "string", "description": "Words matched against name, note, source domain and the text in pictures, then items that match by meaning (describe what it looks like, e.g. \"pink gradient\" or \"dashboard with charts\"), best first"],
         "folderId": ["type": "string", "description": "Limit to one folder"],
         "limit": ["type": "integer", "description": "Max results, default 25"],
      ])],
@@ -91,7 +91,15 @@ let tools: [[String: Any]] = [
 
 // MARK: - Pictures
 
-let libraryRoot = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Pictures/Snag")
+/// Where the Snag app keeps its library (it can be moved in Settings).
+let libraryRoot: URL = {
+    if let p = UserDefaults(suiteName: "com.mh.snag")?.string(forKey: "snag.libraryPath"), !p.isEmpty {
+        return URL(fileURLWithPath: p)
+    }
+    let home = FileManager.default.homeDirectoryForCurrentUser
+    let legacy = home.appendingPathComponent("Pictures/Snag")
+    return FileManager.default.fileExists(atPath: legacy.path) ? legacy : home.appendingPathComponent("Snag")
+}()
 let imageExts: Set<String> = ["jpg", "jpeg", "png", "webp", "gif", "heic", "heif", "tiff", "tif", "bmp", "avif"]
 
 /// An MCP image block for an item: the file itself when it's an image,
@@ -104,6 +112,7 @@ func imageBlock(for item: [String: Any]) -> [String: Any]? {
     if let path = item["filePath"] as? String, imageExts.contains((item["ext"] as? String ?? "").lowercased()) {
         candidates.append(URL(fileURLWithPath: path))
     }
+    if let thumb = item["thumbnailPath"] as? String { candidates.append(URL(fileURLWithPath: thumb)) }
     candidates.append(libraryRoot.appendingPathComponent("thumbnails/\(id).png"))
     for url in candidates where FileManager.default.fileExists(atPath: url.path) {
         guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),

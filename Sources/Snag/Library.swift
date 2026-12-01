@@ -20,12 +20,15 @@ enum ImportResult {
 }
 
 enum Library {
-    static let root = FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("Snag")
+    /// ~/Snag, or ~/Pictures/Snag for libraries made before that, or
+    /// wherever it was moved in Settings (see LibraryLocation.swift).
+    static let root = LibraryLocation.resolve()
     static var filesDir: URL { root.appendingPathComponent("files") }
     static var thumbsDir: URL { root.appendingPathComponent("thumbnails") }
     /// Profile pictures of the accounts items came from (see Accounts.swift).
     static var avatarsDir: URL { root.appendingPathComponent("avatars") }
+    /// What Snag makes for you to use elsewhere, such as exported audio.
+    static var exportsDir: URL { root.appendingPathComponent("Exports", isDirectory: true) }
 
     static let imageExts: Set<String> = ["jpg", "jpeg", "png", "webp", "gif", "svg", "heic", "heif", "tiff", "bmp", "avif"]
     static let videoExts: Set<String> = ["mp4", "mov", "webm", "m4v", "mpg", "mpeg", "avi"]

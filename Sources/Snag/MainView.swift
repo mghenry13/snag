@@ -26,17 +26,32 @@ struct MainView: View {
                         AccountHeader(account: account)
                         Rectangle().fill(Theme.divider).frame(height: 1)
                     }
+                    if case .sound(let id) = state.filter, let sound = state.soundsById[id] {
+                        SoundHeader(sound: sound)
+                        Rectangle().fill(Theme.divider).frame(height: 1)
+                    }
                     if case .files(let path) = state.filter {
                         FilesHeader(path: path)
                         Rectangle().fill(Theme.divider).frame(height: 1)
                     }
                     if state.filter == .allTags {
                         TagCloudView()
+                    } else if state.filter == .allAccounts {
+                        AccountBrowserView()
+                    } else if state.filter == .allSounds {
+                        SoundBrowserView()
                     } else {
                         GridView()
                     }
                 }
                 .background(Theme.windowBG)
+                .overlay(alignment: .bottom) {
+                    if state.quickSearchOpen {
+                        QuickSearchBar()
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                }
+                .animation(.spring(response: 0.28, dampingFraction: 0.85), value: state.quickSearchOpen)
                 Rectangle().fill(Theme.divider).frame(width: 1)
                 InspectorView()
                     .frame(width: 252)
@@ -174,6 +189,7 @@ struct ToolbarView: View {
                         searchFocused = false
                         state.blurTextFocus()
                     }
+                SemanticStatusDot()
                 if !state.searchText.isEmpty {
                     Button { state.searchText = "" } label: {
                         Image(systemName: "xmark.circle.fill")
@@ -352,7 +368,7 @@ struct ListLayoutView: View {
                         if NSApp.currentEvent?.clickCount == 2 {
                             state.previewItemId = item.id
                         } else {
-                            state.select(item.id, additive: NSApp.currentEvent?.modifierFlags.contains(.command) == true)
+                            state.click(item.id)
                         }
                     }
                     .contextMenu { ItemMenu(item: item) }
@@ -636,7 +652,7 @@ struct ItemCard: View {
         }
         .contentShape(Rectangle())
         .onTapGesture {
-            state.select(item.id, additive: NSApp.currentEvent?.modifierFlags.contains(.command) == true)
+            state.click(item.id)
         }
         .simultaneousGesture(TapGesture(count: 2).onEnded {
             state.select(item.id, additive: false)
@@ -844,6 +860,10 @@ struct ItemMenu: View {
                 SnagReference.copy(state.items.filter { sel.contains($0.id) })
             }
             Button("Export \(sel.count) Items…") { exportItems(Array(sel)) }
+            let videos = state.items.filter { sel.contains($0.id) && $0.itemType == .video }
+            if !videos.isEmpty {
+                Button("Export Audio of \(videos.count) Video\(videos.count == 1 ? "" : "s")") { Sounds.exportAudio(of: videos) }
+            }
             Menu("Move \(sel.count) to Folder") {
                 Button("Uncategorized") { state.moveItems(sel, to: nil) }
                 ForEach(state.folders) { f in
@@ -873,6 +893,12 @@ struct ItemMenu: View {
                       : Library.fileURL(for: item))
             Button("Show in Finder") {
                 NSWorkspace.shared.activateFileViewerSelecting([Library.fileURL(for: item)])
+            }
+            if item.itemType == .video {
+                Button("Export Audio") { Sounds.exportAudio(of: [item]) }
+            }
+            if let sound = state.sound(for: item) {
+                Menu("Sound: \(sound.title)") { SoundMenu(sound: sound) }
             }
             if let s = item.sourceURL, let url = URL(string: s) {
                 Button("Open Source Link") { NSWorkspace.shared.open(url) }
@@ -1188,5 +1214,86 @@ struct NavArrowButton: NSViewRepresentable {
         context.coordinator.action = action
         b.isEnabled = enabled
         b.alphaValue = enabled ? 1 : 0.4
+    }
+}
+
+/// In the search field: a small sparkle when search by meaning is on, or its
+/// progress while the model downloads or the library is being indexed.
+struct SemanticStatusDot: View {
+    @ObservedObject private var semantic = SemanticSearch.shared
+
+    var body: some View {
+        switch semantic.phase {
+        case .off:
+            EmptyView()
+        case .ready:
+            Image(systemName: "sparkles")
+                .font(.system(size: 10)).foregroundStyle(Theme.textSecondary.opacity(0.7))
+                .help("Searches by meaning and by the text in pictures too")
+        case .downloading(let p):
+            ProgressView(value: p).progressViewStyle(.circular).controlSize(.mini)
+                .help("Downloading the search model: \(Int(p * 100))%")
+        case .preparing:
+            ProgressView().controlSize(.mini).help("Preparing search by meaning")
+        case .indexing(let done, let total):
+            ProgressView(value: Double(done), total: Double(max(total, 1))).progressViewStyle(.circular).controlSize(.mini)
+                .help("Indexing for search by meaning: \(done) of \(total)")
+        case .failed(let why):
+            Image(systemName: "exclamationmark.triangle")
+                .font(.system(size: 10)).foregroundStyle(.orange)
+                .help("Search by meaning is unavailable: \(why)")
+        }
+    }
+}
+
+/// Cmd+K: a search bar floating over the bottom of the grid. Typing filters
+/// the grid live (words and meaning, like the toolbar field it shares its
+/// text with). Return keeps the filter and closes it; Escape clears it.
+struct QuickSearchBar: View {
+    @EnvironmentObject var state: AppState
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.textSecondary)
+            TextField("Search by name, tag, text or what it looks like", text: $state.searchText)
+                .textFieldStyle(.plain)
+                .font(.system(size: 16))
+                .focused($focused)
+                .onSubmit { state.closeQuickSearch(clear: false) }
+            SemanticStatusDot()
+            if !state.searchText.isEmpty {
+                Text(resultLabel)
+                    .font(.system(size: 11.5).monospacedDigit()).foregroundStyle(Theme.textSecondary)
+                    .fixedSize()
+            }
+            HStack(spacing: 4) {
+                keyHint("↩")
+                Text("keep").foregroundStyle(Theme.textSecondary)
+                keyHint("esc")
+                Text("clear").foregroundStyle(Theme.textSecondary)
+            }
+            .font(.system(size: 10.5))
+        }
+        .padding(.horizontal, 16).padding(.vertical, 12)
+        .frame(maxWidth: 620)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
+        .shadow(color: .black.opacity(0.45), radius: 24, y: 10)
+        .padding(.horizontal, 24).padding(.bottom, 22)
+        .onAppear { DispatchQueue.main.async { focused = true } }
+    }
+
+    private var resultLabel: String {
+        let n = state.visibleItems.count
+        return n == 1 ? "1 item" : "\(n) items"
+    }
+
+    private func keyHint(_ k: String) -> some View {
+        Text(k)
+            .font(.system(size: 10, weight: .medium))
+            .padding(.horizontal, 5).padding(.vertical, 1.5)
+            .background(RoundedRectangle(cornerRadius: 4).fill(Color.white.opacity(0.1)))
     }
 }

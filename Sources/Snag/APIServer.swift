@@ -195,10 +195,20 @@ final class APIServer {
                 if let folderId = q["folderId"] { items = items.filter { $0.folderId == folderId } }
                 if let profileId = q["profileId"] { items = items.filter { $0.profileId == profileId } }
                 if let query = q["query"]?.lowercased(), !query.isEmpty {
-                    items = items.filter {
-                        $0.name.lowercased().contains(query) || $0.note.lowercased().contains(query)
-                            || ($0.domain ?? "").lowercased().contains(query)
+                    let words = query.split(whereSeparator: \.isWhitespace).map(String.init)
+                    let ocr = AppState.runOnMain { MainActor.assumeIsolated { SemanticSearch.shared.ocr } }
+                    let keyword = items.filter { item in
+                        let hay = [item.name, item.note, item.domain ?? "", ocr[item.id] ?? ""]
+                            .joined(separator: "\n").lowercased()
+                        return words.allSatisfy { hay.contains($0) }
                     }
+                    // Then what matches by meaning, best first (see SemanticSearch.swift).
+                    var hits = Self.semanticMatches(query)
+                    if !keyword.isEmpty { hits = hits.filter { $0.value >= SemanticSearch.strongScore } }
+                    let kwIds = Set(keyword.map(\.id))
+                    let byMeaning = items.filter { hits[$0.id] != nil && !kwIds.contains($0.id) }
+                        .sorted { hits[$0.id]! > hits[$1.id]! }
+                    items = keyword + byMeaning
                 }
                 // Negative values crashed the app (dropFirst/prefix trap on
                 // them, even in release builds), and an <img> tag on any web
@@ -244,6 +254,7 @@ final class APIServer {
                         pageURL: body["pageURL"] as? String
                     )
                     Accounts.attach(account, toItem: result.item.id, replace: true)
+                    Sounds.attach(SoundInfo(json: body["sound"]), toItem: result.item.id)
                     // A carousel's slides arrive one request each, sharing a groupId.
                     if let gid = body["groupId"] as? String, !gid.isEmpty {
                         Library.joinGroup(result.item.id, groupId: gid, index: (body["groupIndex"] as? Int) ?? 0)
@@ -279,6 +290,7 @@ final class APIServer {
                                folderId: folderId, sourceURL: urlString, pageURL: pageURL ?? urlString) {
                             LinkMedia.fillNote(result, got.note)
                             Accounts.attach(got.account, toItem: result.item.id)
+                            Sounds.attach(got.sound, toItem: result.item.id)
                             Accounts.attach(account, toItem: result.item.id, replace: true)
                             respond(.json(["id": result.item.id, "duplicate": result.isDuplicate,
                                            "name": result.item.name, "type": result.item.type]))
@@ -333,6 +345,9 @@ final class APIServer {
                     Accounts.fetchAvatarIfMissing(info)
                 }
                 if body.keys.contains("folderId") { item.folderId = body["folderId"] as? String }
+                if let sound = SoundInfo(json: body["sound"]) {
+                    item.soundId = try Database.shared.dbQueue.write { try Sounds.upsert(sound, $0) }
+                }
                 item.modifiedAt = Date()
                 try Database.shared.dbQueue.write { try item.update($0) }
                 if let tags = body["tags"] as? [String] {
@@ -361,6 +376,19 @@ final class APIServer {
         }
     }
 
+    /// Waits (off the main thread) for the meaning matches of a query;
+    /// empty when search by meaning is off or not ready.
+    static func semanticMatches(_ query: String) -> [String: Float] {
+        let sem = DispatchSemaphore(value: 0)
+        var out: [String: Float] = [:]
+        Task { @MainActor in
+            out = await SemanticSearch.shared.matches(for: query)
+            sem.signal()
+        }
+        _ = sem.wait(timeout: .now() + 5)
+        return out
+    }
+
     static func itemJSON(_ item: Item) -> [String: Any] {
         [
             "id": item.id, "name": item.name, "type": item.type, "ext": item.ext,
@@ -370,7 +398,9 @@ final class APIServer {
             "note": item.note, "colors": item.palette, "rating": item.rating,
             "profileId": item.profileId as Any,
             "groupId": item.groupId as Any, "groupIndex": item.groupIndex,
+            "soundId": item.soundId as Any,
             "filePath": Library.fileURL(for: item).path,
+            "thumbnailPath": Library.thumbURL(for: item).path,
             "createdAt": ISO8601DateFormatter().string(from: item.createdAt),
         ]
     }

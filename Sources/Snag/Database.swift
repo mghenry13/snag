@@ -222,6 +222,35 @@ final class Database {
                 }
             }
         }
+        // The song or audio a reel or TikTok uses, so trending sounds can be
+        // found again and reused with the platform's "Use audio".
+        m.registerMigration("v8-sounds") { db in
+            try db.create(table: "sound") { t in
+                t.column("id", .text).primaryKey()
+                t.column("platform", .text).notNull()
+                t.column("title", .text).notNull()
+                t.column("artist", .text).notNull().defaults(to: "")
+                t.column("url", .text)
+                t.column("original", .boolean).notNull().defaults(to: false)
+                t.column("coverURL", .text)
+                t.column("createdAt", .datetime).notNull()
+            }
+            try db.alter(table: "item") { t in
+                t.add(column: "soundId", .text)
+            }
+            try db.create(index: "item_sound", on: "item", columns: ["soundId"])
+        }
+        // Search by meaning: each item's image vectors and the text read from
+        // it (see SemanticSearch.swift).
+        m.registerMigration("v9-semantic-index") { db in
+            try db.create(table: "item_index") { t in
+                t.column("itemId", .text).primaryKey()
+                t.column("version", .text).notNull()
+                t.column("vectors", .blob).notNull()
+                t.column("ocr", .text).notNull().defaults(to: "")
+                t.column("indexedAt", .datetime).notNull()
+            }
+        }
         return m
     }
 

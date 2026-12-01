@@ -471,7 +471,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         folderId,
       });
       if (!r.ok) { notify(failNotice(r)); sendResponse({ ok: false }); return; }
-      await addMeta(r.json, msg.note, msg.account);
+      await addMeta(r.json, msg.note, msg.account, null, msg.sound);
       notify(savedNotice(r.json, folderId));
       await afterSave(folderId);
       sendResponse({ ok: true, duplicate: !!r.json.duplicate, folderName: folderId && folderName(folderId) });
@@ -503,7 +503,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           });
           if (!r.ok) throw new Error(r.reason);
           if (r.json.duplicate) dups++; else saved++;
-          await addMeta(r.json, msg.note, msg.account);
+          await addMeta(r.json, msg.note, msg.account, null, msg.sound);
         } catch (e) {
           failed++;
         }
@@ -521,7 +521,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       const shot = msg.screenshot ? await captureTab(sender.tab ? sender.tab.windowId : null, sender.tab && sender.tab.id) : null;
       const r = await saveURL(msg.url, msg.pageURL, folderId, shot);
       if (r && shot) playPop();
-      if (r) await addMeta(r, msg.note, msg.account, msg.name);
+      if (r) await addMeta(r, msg.note, msg.account, msg.name, msg.sound);
       sendResponse({ ok: !!r, duplicate: !!(r && r.duplicate), folderName: folderId && folderName(folderId) });
     } else if (msg.type === "run") {
       // A popup row: the same action its keyboard shortcut runs.
@@ -580,13 +580,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 // as its account. The note only goes on a fresh item, so re-saving never
 // replaces a note written since; the account goes on every save, so items
 // saved before accounts existed pick theirs up.
-async function addMeta(json, note, account, name) {
+async function addMeta(json, note, account, name, sound) {
   if (!json || !json.id) return;
   const body = {};
   if (note && !json.duplicate) body.note = note;
   // A file saved by its address is named after it (a CDN's random id).
   if (name && !json.duplicate) body.name = name;
   if (account && account.platform && (account.handle || account.name)) body.account = account;
+  // The song a reel or TikTok uses, to find again and reuse.
+  if (sound && sound.platform && sound.title) body.sound = sound;
   if (!Object.keys(body).length) return;
   try {
     await fetch(`${API}/items/${json.id}`, {

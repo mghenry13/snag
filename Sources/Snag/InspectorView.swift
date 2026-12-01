@@ -145,6 +145,27 @@ struct InspectorView: View {
                     .background(RoundedRectangle(cornerRadius: 7).fill(Theme.fieldBG))
                 }
 
+                // The song it uses, to reuse with "Use audio"
+                if let sound = state.sound(for: item) {
+                    SoundRow(sound: sound, video: item)
+                } else if item.itemType == .video {
+                    // No song known (a file, or a post saved before sounds),
+                    // but its audio can still be exported.
+                    Button { Sounds.exportAudio(of: [item]) } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "square.and.arrow.down").font(.system(size: 11.5))
+                            Text("Export Audio").font(.system(size: 11.5))
+                            Spacer()
+                        }
+                        .foregroundStyle(Color(white: 0.85))
+                        .padding(.horizontal, 9).padding(.vertical, 7)
+                        .background(RoundedRectangle(cornerRadius: 7).fill(Theme.fieldBG))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Save this video's sound as an .m4a")
+                }
+
                 // Source URL
                 if let src = item.sourceURL {
                     HStack(spacing: 6) {

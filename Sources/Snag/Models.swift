@@ -75,6 +75,8 @@ struct Item: Codable, FetchableRecord, PersistableRecord, Identifiable, Hashable
     /// order (0 = the cover). Nil for a single item.
     var groupId: String? = nil
     var groupIndex: Int = 0
+    /// The song or audio it uses (see Sounds.swift).
+    var soundId: String? = nil
 
     var itemType: ItemType { ItemType(rawValue: type) ?? .image }
 

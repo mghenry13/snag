@@ -90,53 +90,68 @@
           url: `https://www.tiktok.com/@${p.user}`, avatar: (extra && extra.avatar) || "" }
       : null;
 
-  // ---------- Photo posts ----------
+  // ---------- The post's own data ----------
 
-  // Every TikTok post page carries its post's data as JSON, including each
-  // photo's full-size address. Same-origin, so this fetch has the user's
-  // session. Only the /video/ form of the address includes it: TikTok's
-  // /photo/ page leaves the post out of the JSON and loads it later.
-  async function photoPost(link) {
+  // Every TikTok post page carries its post's data as JSON: each photo's
+  // full-size address, and the sound it uses. Same-origin, so this fetch has
+  // the user's session. Only the /video/ form of the address includes it:
+  // TikTok's /photo/ page leaves the post out of the JSON and loads it later.
+  async function postData(link) {
     try {
       const html = await (await fetch(link.replace("/photo/", "/video/"), { credentials: "include" })).text();
       const m = html.match(/<script[^>]+id="__UNIVERSAL_DATA_FOR_REHYDRATION__"[^>]*>([\s\S]*?)<\/script>/);
       if (!m) return null;
       const data = JSON.parse(m[1]);
       const item = data?.__DEFAULT_SCOPE__?.["webapp.video-detail"]?.itemInfo?.itemStruct;
-      const images = item?.imagePost?.images || [];
-      const urls = images.map((im) => im?.imageURL?.urlList?.[0]).filter(Boolean);
-      if (!urls.length) return null;
+      if (!item) return null;
+      const images = item.imagePost?.images || [];
       return {
-        urls,
+        urls: images.map((im) => im?.imageURL?.urlList?.[0]).filter(Boolean),
         caption: (item.desc || "").replace(/\s+/g, " ").trim(),
         name: item.author?.nickname || "",
         avatar: item.author?.avatarLarger || "",
+        sound: soundOf(item.music),
       };
     } catch (e) {
       return null;
     }
   }
 
+  // The sound's page, where "Use sound" is: /music/<title>-<id>. TikTok
+  // goes by the id; the title part is only for reading.
+  function soundOf(mu) {
+    if (!mu || !mu.id || !mu.title) return null;
+    const slug = mu.title.replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "") || "sound";
+    return {
+      platform: "tiktok", id: String(mu.id), title: mu.title, artist: mu.authorName || "",
+      url: `https://www.tiktok.com/music/${slug}-${mu.id}`, original: !!mu.original,
+      cover: mu.coverMedium || mu.coverThumb || "",
+    };
+  }
+
   // ---------- Saving ----------
 
   async function save(p) {
     const link = linkOf(p);
+    const post = await postData(link);
     if (p.kind === "photo") {
-      const post = await photoPost(link);
-      if (post) {
+      if (post && post.urls.length) {
         const base = `@${p.user}` + (post.caption ? ` — ${post.caption.slice(0, 60)}` : "");
         return chrome.runtime.sendMessage({
           type: "save-remote",
           pageURL: link,
           note: [post.caption, `— @${p.user}`, link].filter(Boolean).join("\n\n"),
           account: accountOf(p, post),
+          sound: post.sound,
           items: post.urls.map((url, i) => ({
             url, ext: "jpg", name: post.urls.length > 1 ? `${base} (${i + 1})` : base,
           })),
         });
       }
     }
-    return chrome.runtime.sendMessage({ type: "save-url", url: link, pageURL: link, account: accountOf(p) });
+    return chrome.runtime.sendMessage({
+      type: "save-url", url: link, pageURL: link, account: accountOf(p, post), sound: post && post.sound,
+    });
   }
 
   // Runs a save and reports it through `show(text, state)`.
