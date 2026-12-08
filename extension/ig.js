@@ -362,13 +362,17 @@
       e.preventDefault();
       e.stopPropagation();
       e.stopImmediatePropagation();
-      if (type === "click") save(currentMedia(), floatFlash);
+      if (type === "click" && !floatBusy) {
+        floatBusy = true;
+        save(currentMedia(), floatFlash).finally(() => { floatBusy = false; });
+      }
     }, true);
   }
 
   function place() {
     const m = currentMedia();
-    if (!m || hasRowButton(m.el)) { btn.style.display = "none"; return; }
+    // A profile or explore grid tile has its own hover button (below).
+    if (!m || hasRowButton(m.el) || tileOf(m.el)) { btn.style.display = "none"; return; }
     const r = m.el.getBoundingClientRect();
     if (r.bottom < 0 || r.top > innerHeight) { btn.style.display = "none"; return; }
     btn.style.display = "block";
@@ -376,19 +380,17 @@
     btn.style.left = Math.min(innerWidth - 130, r.right - 128) + "px";
   }
 
-  let busy = false;
+  // Each button keeps its own state, so several posts can save at once.
+  let floatBusy = false;
   async function save(media, flash) {
-    if (busy) return;
     if (!media) { flash("Nothing to save here", true); return; }
 
     // The post's own data first: a carousel's every slide, a video's
     // complete file. A feed ad has no post link, so it skips this.
     const postURL = postLinkFor(media.el) || (/\/(p|reels?|tv)\//.test(location.pathname) ? permalink() : null);
     if (postURL) {
-      busy = true;
       flash("Saving…");
       const done = await savePost(postURL, media.el, flash);
-      busy = false;
       if (done) return;
     }
     // A carousel the feed data described.
@@ -434,7 +436,6 @@
       const m = url.split("?")[0].match(/\.(jpe?g|png|webp|heic)$/i);
       if (m) ext = m[1].toLowerCase() === "jpeg" ? "jpg" : m[1].toLowerCase();
     }
-    busy = true;
     flash("Saving…");
     try {
       // The CDN links are signed, so no cookies are needed, and sending them
@@ -464,7 +465,7 @@
       // The page's file could not be fetched or is too big for a message.
       // For a video, hand Snag the post link, not the file address:
       // Instagram's file addresses are refused outside this browser tab.
-      if (isVideo && postLink) { busy = false; await saveViaSnag(postLink, media.el, flash); return; }
+      if (isVideo && postLink) { await saveViaSnag(postLink, media.el, flash); return; }
       try {
         const link = linkFor(media.el);
         const reply = await chrome.runtime.sendMessage({
@@ -478,13 +479,11 @@
         flash("Failed", true);
       }
     }
-    busy = false;
   }
 
   // The CDN links are signed, so the background worker can fetch each one
   // without the page's cookies, and Snag gets real bytes with a real name.
   async function saveSlides(slides, link, el, flash) {
-    busy = true;
     flash(slides.length > 1 ? `Saving ${slides.length}…` : "Saving…");
     const base = itemName(link, el);
     try {
@@ -505,11 +504,9 @@
     } catch (e) {
       flash("Failed", true);
     }
-    busy = false;
   }
 
   async function saveViaSnag(link, el, flash) {
-    busy = true;
     flash("Saving via Snag…");
     try {
       const reply = await chrome.runtime.sendMessage({
@@ -523,7 +520,6 @@
     } catch (e) {
       flash("Failed", true);
     }
-    busy = false;
   }
 
   function floatFlash(text, bad) {
@@ -632,7 +628,9 @@
     for (const mark of document.querySelectorAll(BOOKMARK)) {
       const row = rowOf(mark);
       if (!row || row.querySelector(".snag-ig-action")) continue;
-      const shareSvg = row.querySelector(SHARE);
+      // The Share button holds two icons, one hidden (0×0): use the one shown.
+      const shares = [...row.querySelectorAll(SHARE)];
+      const shareSvg = shares.find((s) => s.getBoundingClientRect().width > 0) || shares[0];
       const shareBtn = shareSvg.closest('[role="button"], button');
       const markBtn = mark.closest('[role="button"], button');
       if (!shareBtn || !markBtn) continue;
@@ -642,14 +640,21 @@
       copy.removeAttribute("id");
       copy.setAttribute("aria-label", "Snag");
       copy.title = "Save to Snag";
-      const model = copy.querySelector("svg");
+      // Keep only the copy of the visible icon; drop the hidden one.
+      const origSvgs = [...shareBtn.querySelectorAll("svg")];
+      const keep = Math.max(0, origSvgs.indexOf(shareSvg));
+      [...copy.querySelectorAll("svg")].forEach((s, i) => {
+        if (i === keep) return;
+        const p = s.parentElement;
+        (p && p !== copy && p.children.length === 1 ? p : s).remove();
+      });
       const show = (kind) => {
         const old = copy.querySelector('svg[aria-label="Snag"]') || copy.querySelector("svg");
-        old.replaceWith(icon(shareSvg, kind));
+        if (old) old.replaceWith(icon(shareSvg, kind));
       };
       show("S");
 
-      let t = 0, working = false;
+      let t = 0, working = false; // this post's own state
       const flash = (text, bad) => {
         clearTimeout(t);
         if (text.startsWith("Saving")) { show("busy"); copy.title = text; return; }
@@ -675,14 +680,12 @@
       const markUnit = unitIn(row, markBtn);
       const across = Math.abs(shareBtn.getBoundingClientRect().top - markBtn.getBoundingClientRect().top) < 12;
       if (across && markUnit !== markBtn) {
-        const holder = markBtn.parentElement.closest("div") === markUnit ? markUnit : markBtn.parentElement;
-        holder.style.display = "flex";
-        holder.style.alignItems = "center";
-        holder.style.width = "auto";
-        // The Share copy carries padding for its hover circle; pull it in so
-        // the gap to the bookmark matches the gaps in the left group.
-        copy.style.margin = "-8px 4px -8px 0";
-        holder.insertBefore(copy, holder.firstChild);
+        // The bookmark's own outermost wrapper in the row, as a flex group
+        // with Snag first. Never inside the bookmark's button (or the
+        // wrapper button around it): clicks there are the bookmark's.
+        markUnit.style.display = "flex";
+        markUnit.style.alignItems = "center";
+        markUnit.insertBefore(copy, markUnit.firstChild);
       } else {
         row.insertBefore(copy, markUnit);
         // The column's units carry their own spacing and the copy doesn't:
@@ -693,6 +696,109 @@
       }
     }
   }
+
+  // ---- profile and explore grids ------------------------------------------
+  // A grid tile is a link to its post holding the thumbnail. Hovering one
+  // shows a Snag button at its top right that saves the whole post (every
+  // slide, full size) without opening it. Each post keeps its own state, so
+  // you can snag one tile after another without waiting.
+
+  const TILE_LINK = /\/(p|reels?|tv)\/([A-Za-z0-9_-]+)/;
+  function tileOf(el) {
+    const a = el && el.closest && el.closest("a[href]");
+    if (!a || a.closest("article, [role='dialog']")) return null;
+    const m = (a.getAttribute("href") || "").match(TILE_LINK);
+    if (!m) return null;
+    const img = a.querySelector("img");
+    const r = a.getBoundingClientRect();
+    if (!img || r.width < 120 || r.height < 120) return null;
+    return { a, img, code: m[2], link: `https://www.instagram.com/${m[1] === "reels" ? "reel" : m[1]}/${m[2]}/` };
+  }
+
+  const tileBtn = document.createElement("button");
+  tileBtn.type = "button";
+  Object.assign(tileBtn.style, {
+    position: "fixed", zIndex: "2147483647", display: "none",
+    color: "#fff", border: "1px solid rgba(255,255,255,.18)",
+    borderRadius: "999px", padding: "8px 13px", fontSize: "12px", fontWeight: "700",
+    cursor: "pointer", backdropFilter: "blur(10px)", lineHeight: "1",
+    fontFamily: "-apple-system, system-ui, sans-serif",
+    boxShadow: "0 4px 14px rgba(0,0,0,.35)", pointerEvents: "auto",
+  });
+  document.documentElement.appendChild(tileBtn);
+
+  const tileState = new Map(); // shortcode -> {text, bad, timer}
+  let tile = null;
+
+  function paintTile() {
+    const st = tile && tileState.get(tile.code);
+    tileBtn.textContent = st ? st.text : "Snag";
+    tileBtn.style.background = !st ? "rgba(0,0,0,.78)"
+      : st.bad ? "rgba(190,55,55,.92)"
+      : st.text.startsWith("Saving") ? "rgba(63,110,247,.92)" : "rgba(45,150,90,.92)";
+  }
+
+  function placeTile() {
+    if (!tile || !tile.a.isConnected) { tileBtn.style.display = "none"; tile = null; return; }
+    const r = tile.a.getBoundingClientRect();
+    if (r.bottom < 40 || r.top > innerHeight - 20) { tileBtn.style.display = "none"; return; }
+    paintTile();
+    tileBtn.style.display = "block";
+    const w = tileBtn.offsetWidth || 60;
+    tileBtn.style.top = Math.max(8, r.top + 10) + "px";
+    tileBtn.style.left = Math.max(8, r.right - w - 10) + "px";
+  }
+
+  function tileFlash(code) {
+    return (text, bad) => {
+      const old = tileState.get(code);
+      if (old) clearTimeout(old.timer);
+      const st = { text, bad };
+      if (!text.startsWith("Saving")) {
+        st.timer = setTimeout(() => { tileState.delete(code); if (tile && tile.code === code) placeTile(); }, 1900);
+      }
+      tileState.set(code, st);
+      if (tile && tile.code === code) placeTile();
+    };
+  }
+
+  for (const type of ["pointerdown", "mousedown", "mouseup", "click", "touchstart"]) {
+    tileBtn.addEventListener(type, (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      if (type !== "click" || !tile) return;
+      const st = tileState.get(tile.code);
+      if (st && st.text.startsWith("Saving")) return; // this post is already on its way
+      const { code, link, img } = tile;
+      const flash = tileFlash(code);
+      flash("Saving…");
+      savePost(link, img, flash)
+        .then((done) => done || saveViaSnag(link, img, flash))
+        .catch(() => flash("Failed", true));
+    }, true);
+  }
+
+  let tileMouse = null, tileQueued = false;
+  addEventListener("mousemove", (e) => {
+    tileMouse = { x: e.clientX, y: e.clientY };
+    if (tileQueued) return;
+    tileQueued = true;
+    requestAnimationFrame(() => {
+      tileQueued = false;
+      let hit = null;
+      for (const el of document.elementsFromPoint(tileMouse.x, tileMouse.y)) {
+        if (el === tileBtn) { hit = tile; break; }
+        if (el.closest("[role='dialog']")) break; // an open post covers the grid
+        hit = tileOf(el);
+        if (hit) break;
+      }
+      if (!hit || !tile || hit.a !== tile.a) tile = hit;
+      placeTile();
+    });
+  }, { passive: true, capture: true });
+  addEventListener("scroll", placeTile, { passive: true, capture: true });
+  document.addEventListener("mouseleave", () => { tile = null; placeTile(); });
 
   // The floating button stands in only where a post has no row of its own.
   function hasRowButton(el) {

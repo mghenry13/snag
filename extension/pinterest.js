@@ -253,7 +253,7 @@
 
   // ---------- Saving ----------
 
-  async function save(target, flash = floatFlash) {
+  async function save(target, flash) {
     flash("Saving…");
     let pin = null;
     try { pin = await fetchPin(target.id); } catch (e) { pin = null; }
@@ -313,8 +313,11 @@
   document.documentElement.appendChild(btn);
 
   let current = null; // the pin the button is on
-  let busy = false;
-  let resetT = 0;
+  // Each pin's own save state (pin id -> {text, bad, timer}). The button shows
+  // the state of whichever pin it is on, so you can snag one pin, move to the
+  // next and snag it while the first is still saving.
+  const pinState = new Map();
+  const isSaving = (id) => (pinState.get(id)?.text || "").startsWith("Saving");
 
   // Pinterest's tile opens the pin on any click inside it: take the click
   // in the capture phase before it can.
@@ -323,37 +326,47 @@
       e.preventDefault();
       e.stopPropagation();
       e.stopImmediatePropagation();
-      if (type === "click" && current && !busy) {
-        busy = true;
-        save(current).finally(() => { busy = false; });
+      if (type === "click" && current && !isSaving(current.id)) {
+        const target = current;
+        save(target, pinFlash(target.id));
       }
     }, true);
   }
 
-  function floatFlash(text, bad) {
-    btn.textContent = text;
-    btn.style.background = bad ? "rgba(190,55,55,.92)"
-      : text.startsWith("Saving") ? "rgba(63,110,247,.92)"
+  function paint() {
+    const st = current && pinState.get(current.id);
+    btn.textContent = st ? st.text : "Snag";
+    btn.style.background = !st ? "rgba(0,0,0,.78)"
+      : st.bad ? "rgba(190,55,55,.92)"
+      : st.text.startsWith("Saving") ? "rgba(63,110,247,.92)"
       : "rgba(45,150,90,.92)";
-    clearTimeout(resetT);
-    if (!text.startsWith("Saving")) {
-      resetT = setTimeout(() => {
-        btn.textContent = "Snag";
-        btn.style.background = "rgba(0,0,0,.78)";
-      }, 1900);
-    }
+  }
+
+  // A flash that belongs to one pin, wherever the button is by then.
+  function pinFlash(id) {
+    return (text, bad) => {
+      const old = pinState.get(id);
+      if (old) clearTimeout(old.timer);
+      const st = { text, bad };
+      if (!text.startsWith("Saving")) {
+        st.timer = setTimeout(() => { pinState.delete(id); if (current && current.id === id) place(); }, 1900);
+      }
+      pinState.set(id, st);
+      if (current && current.id === id) place();
+    };
   }
 
   function place() {
     if (!current || !current.media.isConnected) {
-      if (!busy) { btn.style.display = "none"; current = null; }
+      btn.style.display = "none"; current = null;
       return;
     }
     const r = current.media.getBoundingClientRect();
     if (r.bottom < 40 || r.top > innerHeight - 20 || r.width < 1) {
-      if (!busy) btn.style.display = "none";
+      btn.style.display = "none";
       return;
     }
+    paint();
     btn.style.display = "block";
     const w = btn.offsetWidth || 64;
     // In a grid, under Pinterest's own Save button; on an open pin, its corner.
@@ -369,11 +382,12 @@
     queued = true;
     requestAnimationFrame(() => {
       queued = false;
-      if (busy || !mouse) return;
+      if (!mouse) return;
       const hit = pinAt(mouse.x, mouse.y);
       // The open pin has Snag in its own action row: no floating copy on it.
       const h = hit && !hit.inGrid && document.querySelector(".snag-pin-action") ? null : hit;
-      if (h !== current) current = h;
+      // Same pin, new lookup: keep the one we have so the button stays put.
+      if (!h || !current || h.id !== current.id || h.media !== current.media) current = h;
       place();
     });
   }, { passive: true, capture: true });
@@ -381,7 +395,7 @@
   addEventListener("scroll", place, { passive: true, capture: true });
   addEventListener("resize", place);
   // Leaving the window hides it.
-  document.addEventListener("mouseleave", () => { if (!busy) { current = null; place(); } });
+  document.addEventListener("mouseleave", () => { current = null; place(); });
 
   // ---------- Snag in the open pin's action row ----------
   // The open pin (its page, or the overlay a grid opens) gets an icon button
