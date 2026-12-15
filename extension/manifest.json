@@ -258,6 +258,16 @@
         "startups-gallery.js"
       ],
       "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://www.midjourney.com/*",
+        "https://midjourney.com/*"
+      ],
+      "js": [
+        "midjourney.js"
+      ],
+      "run_at": "document_idle"
     }
   ]
 }
