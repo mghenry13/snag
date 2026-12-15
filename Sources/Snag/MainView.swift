@@ -372,7 +372,6 @@ struct ListLayoutView: View {
                         }
                     }
                     .contextMenu { ItemMenu(item: item) }
-                    .onDrag { ItemDrag.provider(for: item) }
                     .onHover { MultiItemDrag.shared.hover(item.id, inside: $0) }
                 }
             }
@@ -381,12 +380,13 @@ struct ListLayoutView: View {
     }
 }
 
-/// Dragging a series (a carousel saved in one go from Instagram, X…) drags
-/// every slide, and dragging a card or row that is part of a multi-selection
-/// drags every selected item, series included. One plain item still uses
-/// SwiftUI's onDrag. SwiftUI's onDrag can only carry one item, so this watches the mouse and
-/// starts an AppKit drag session with one file per item instead, swallowing
-/// the drag events so SwiftUI's single-item drag never starts. Each file goes
+/// Every drag from a grid card or list row starts here. A plain item drags
+/// itself, a series (a carousel saved in one go from Instagram, X…) drags
+/// every slide, and a card or row that is part of a multi-selection drags
+/// every selected item, series included. SwiftUI's onDrag carries one item
+/// and never started on a card at all (the AppKit drop view behind each card
+/// takes the mouse), so this watches the mouse and starts an AppKit drag
+/// session with one file per item, swallowing the drag events. Each file goes
 /// as a plain file URL, the same as a Finder drag, so any app that takes
 /// Finder files takes the set. Each also carries the pressed card's Snag id,
 /// so dropping on a sidebar folder moves the whole selection (see draggedItemIds).
@@ -431,6 +431,9 @@ final class MultiItemDrag: NSObject, NSDraggingSource {
             // per-slide drag and covers the grid), and not on a Cmd+click,
             // which edits the selection.
             let state = AppState.shared
+            // A card's tap handler runs after the press, when NSApp.currentEvent
+            // may be another event: keep the press's modifiers for click().
+            state.clickFlags = event.modifierFlags
             downId = nil
             downItems = []
             if state.previewItemId != nil {
@@ -439,9 +442,13 @@ final class MultiItemDrag: NSObject, NSDraggingSource {
                     downId = id
                     downItems = [item]
                 }
-            } else if let id = hoveredId, !event.modifierFlags.contains(.command) {
+            } else if let id = hoveredId,
+                      event.modifierFlags.isDisjoint(with: [.command, .shift]) {
+                // Every card and row drag starts here, one item or many.
+                // SwiftUI's onDrag never started on a card: the AppKit drop
+                // view behind each card takes the mouse first.
                 let items = draggedItems(from: id)
-                if items.count > 1 { downId = id; downItems = items }
+                if !items.isEmpty { downId = id; downItems = items }
             }
             if downId != nil { downPoint = event.locationInWindow }
             return event
@@ -471,8 +478,12 @@ final class MultiItemDrag: NSObject, NSDraggingSource {
         state.draggingFolderId = nil
         let mouse = view.convert(event.locationInWindow, from: nil)
         let side: CGFloat = 48
+        let names = ItemDrag.uniqueBaseNames(items)
         let draggingItems: [NSDraggingItem] = items.enumerated().map { i, item in
-            let url = ItemDrag.exportURL(for: item)
+            // A unique name only where it differs, so a lone Files-browser
+            // file still goes as the original rather than a copy.
+            let name = names[i] == ItemDrag.baseName(item) ? nil : names[i]
+            let url = ItemDrag.exportURL(for: item, name: name)
             let pb = NSPasteboardItem()
             pb.setString(url.absoluteString, forType: .fileURL)
             // The pressed card's id on every file: Snag's drop targets read
@@ -651,21 +662,18 @@ struct ItemCard: View {
             }
         }
         .contentShape(Rectangle())
+        // One handler, like the list rows: a separate double-tap gesture made
+        // the single tap wait, and by then the click's Cmd/Shift were lost.
         .onTapGesture {
-            state.click(item.id)
+            if NSApp.currentEvent?.clickCount == 2 {
+                state.select(item.id, additive: false)
+                state.previewItemId = item.id
+            } else {
+                state.click(item.id)
+            }
         }
-        .simultaneousGesture(TapGesture(count: 2).onEnded {
-            state.select(item.id, additive: false)
-            state.previewItemId = item.id
-        })
         .contextMenu { ItemMenu(item: item) }
-        .onDrag {
-            // In-app moves plus a real file for other apps; see ItemDrag.
-            // A series or multi-selection is dragged by MultiItemDrag instead.
-            ItemDrag.provider(for: item)
-        } preview: {
-            CardDragPreview(item: item)
-        }
+        // Drags (one item or a selection) start in MultiItemDrag.
         .onHover { MultiItemDrag.shared.hover(item.id, inside: $0) }
         .overlay(alignment: .leading) {
             // Insert-before indicator for manual reordering

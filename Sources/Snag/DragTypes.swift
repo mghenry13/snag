@@ -94,13 +94,39 @@ enum ItemDrag {
         item.name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
     }
 
-    static func exportURL(for item: Item) -> URL {
+    /// The name a dragged file gets, without its extension.
+    static func baseName(_ item: Item) -> String {
+        let base = String(safeName(item).prefix(80))
+        return base.isEmpty ? item.id : base
+    }
+
+    /// One base name per item, in order. Items that share a name get " 2",
+    /// " 3"… so the files in one drag never collide: Finder would ask to
+    /// replace them, and apps that key a drop by file name take the first
+    /// file several times.
+    static func uniqueBaseNames(_ items: [Item]) -> [String] {
+        var used = Set<String>()
+        return items.map { item in
+            let base = baseName(item)
+            var name = base
+            var n = 2
+            while !used.insert("\(name).\(item.ext)".lowercased()).inserted {
+                name = "\(base) \(n)"
+                n += 1
+            }
+            return name
+        }
+    }
+
+    /// `name` overrides the file's base name: a multi-item drag passes one
+    /// per item so no two files in the set share a name.
+    static func exportURL(for item: Item, name: String? = nil) -> URL {
         let file = Library.fileURL(for: item)
-        if ExternalFiles.isExternal(item.id) { return file }
+        if ExternalFiles.isExternal(item.id), name == nil { return file }
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("SnagDrag-\(item.id)")
-        let base = String(safeName(item).prefix(80))
-        let dest = dir.appendingPathComponent("\(base.isEmpty ? item.id : base).\(item.ext)")
+        let base = name ?? baseName(item)
+        let dest = dir.appendingPathComponent("\(base).\(item.ext)")
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             try? FileManager.default.removeItem(at: dest)

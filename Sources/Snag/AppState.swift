@@ -870,8 +870,12 @@ final class AppState: ObservableObject {
     /// A click on a card or row: Shift selects the run from the last clicked
     /// item to this one (adding to the selection with Command too), Command
     /// adds or removes one item, a plain click selects just this one.
+    /// The modifiers held at the last mouse press (set by MultiItemDrag's
+    /// event monitor).
+    var clickFlags: NSEvent.ModifierFlags = []
+
     func click(_ id: String) {
-        let flags = NSApp.currentEvent?.modifierFlags ?? []
+        let flags = clickFlags
         if flags.contains(.shift) {
             let order = visibleItems
             if let anchor = selectionAnchor ?? selectedItemId,
