@@ -5,17 +5,31 @@
 // responses that load more as you scroll. Each Story there carries its id,
 // link, author, text, full-size photos and, for video, complete MP4s with
 // sound (progressive_urls, HD and SD). Hand them to fb.js.
+// Reels come in pieces instead: one with the video, others with the author,
+// caption and sound, tied together by the video's id and the post's. Those
+// are joined here and handed to fb-reels.js.
 (() => {
   if (window.__snagFbIntercept || location.pathname.startsWith("/ads/library")) return;
   window.__snagFbIntercept = true;
 
   const stories = new Map(); // post_id -> story
 
+  const reels = new Map();    // video id -> reel
+  const postParts = new Map(); // post_id -> what is known before its video is
+  const videoOfPost = new Map(); // post_id -> video id
+
+  function sendReels(list) {
+    if (list.length) window.postMessage({ __snagFbReels: list }, "*");
+  }
+
   function send(list) {
     if (list.length) window.postMessage({ __snagFbStories: list }, "*");
   }
   window.addEventListener("message", (e) => {
-    if (e.source === window && e.data && e.data.__snagFbReplay) send([...stories.values()]);
+    if (e.source === window && e.data && e.data.__snagFbReplay) {
+      send([...stories.values()]);
+      sendReels([...reels.values()]);
+    }
   });
 
   const fileOf = (u) => { try { return new URL(u).pathname.split("/").pop(); } catch (e) { return ""; } };
@@ -92,9 +106,54 @@
     return "";
   }
 
-  function collect(n, d, fresh) {
+  // Add what one object knows about a reel; the first value of each wins.
+  function learnReel(n, touched) {
+    const media = n.attachments && n.attachments[0] && n.attachments[0].media;
+    const isPost = typeof n.post_id === "string";
+    let vid = null;
+    const know = {};
+    if (media && typeof media.id === "string" && (media.__typename === "Video" || media.videoDeliveryResponseFragment)) {
+      vid = media.id;
+      const res = (media.videoDeliveryResponseFragment || {}).videoDeliveryResponseResult;
+      if (res && Array.isArray(res.progressive_urls)) know.video = bestVideo(res.progressive_urls);
+      if (typeof media.track_title === "string") know.track = media.track_title;
+      const o = media.owner;
+      if (o && o.name) {
+        know.author = o.name;
+        know.authorUrl = o.url ? cleanURL(o.url) : "";
+        know.authorPic = (o.displayPicture && o.displayPicture.uri) || "";
+      }
+    }
+    if (isPost) {
+      const actor = (n.actors || [])[0];
+      if (actor && actor.name && !know.author) {
+        know.author = actor.name;
+        know.authorUrl = actor.url ? cleanURL(actor.url) : "";
+      }
+      if (n.message && typeof n.message.text === "string") know.text = n.message.text;
+      if (vid) videoOfPost.set(n.post_id, vid);
+      else vid = videoOfPost.get(n.post_id) || null;
+    }
+    if (!vid) {
+      if (isPost && Object.keys(know).length) postParts.set(n.post_id, { ...know, ...postParts.get(n.post_id) });
+      return;
+    }
+    const reel = reels.get(vid) || { id: vid };
+    let changed = false;
+    for (const part of [know, isPost ? postParts.get(n.post_id) : null]) {
+      for (const k of Object.keys(part || {})) {
+        if (part[k] && !reel[k]) { reel[k] = part[k]; changed = true; }
+      }
+    }
+    if (isPost) postParts.delete(n.post_id);
+    reels.set(vid, reel);
+    if (changed) touched.add(reel);
+  }
+
+  function collect(n, d, fresh, touched) {
     if (!n || typeof n !== "object" || d > 100) return;
-    if (Array.isArray(n)) { n.forEach((c) => collect(c, d + 1, fresh)); return; }
+    if (Array.isArray(n)) { n.forEach((c) => collect(c, d + 1, fresh, touched)); return; }
+    if (n.attachments || n.post_id) learnReel(n, touched);
     if (n.__typename === "Story" && n.post_id && (n.permalink_url || n.actors || n.attachments)) {
       const m = { hasVideo: false, video: null, photos: new Map() };
       mediaOf(n.attachments, m, 0);
@@ -116,19 +175,21 @@
       stories.set(n.post_id, next);
       if (changed) fresh.push(next);
     }
-    for (const k of Object.keys(n)) collect(n[k], d + 1, fresh);
+    for (const k of Object.keys(n)) collect(n[k], d + 1, fresh, touched);
   }
 
   function harvest(text) {
-    if (!text || !text.includes('"Story"')) return;
+    if (!text || !/"Story"|"post_id"|"progressive_urls"/.test(text)) return;
     const fresh = [];
+    const touched = new Set();
     // GraphQL answers stream several JSON documents, one per line.
     for (let line of text.split("\n")) {
       line = line.replace(/^for \(;;\);/, "").trim();
       if (!line) continue;
-      try { collect(JSON.parse(line), 0, fresh); } catch (e) {}
+      try { collect(JSON.parse(line), 0, fresh, touched); } catch (e) {}
     }
     send(fresh);
+    sendReels([...touched]);
   }
 
   const seenScripts = new WeakSet();

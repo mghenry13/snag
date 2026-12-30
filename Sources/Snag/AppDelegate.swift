@@ -4,6 +4,7 @@ import SwiftUI
 import ServiceManagement
 import Carbon.HIToolbox
 import Sparkle
+import VideoToolbox
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var window: NSWindow!
@@ -32,10 +33,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
            let icon = NSImage(contentsOf: iconURL) {
             NSApp.applicationIconImage = icon
         }
+        // Facebook serves some reels as VP9, which AVFoundation refuses (no
+        // playback, no thumbnail) until an app asks for the system's decoder.
+        VTRegisterSupplementalVideoDecoderIfAvailable(kCMVideoCodecType_VP9)
         Library.bootstrap()
         // After a restart that moved the library, say how it went.
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { LibraryLocation.reportMove() }
         Library.refreshVideoThumbnailsOnce()
+        Library.fillMissingVideoThumbnailsOnce()
         LinkPreview.backfillOnce()
         _ = Database.shared
         _ = AppState.shared

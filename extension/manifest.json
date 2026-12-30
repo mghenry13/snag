@@ -153,7 +153,8 @@
         "https://www.facebook.com/ads/library*"
       ],
       "js": [
-        "fb.js"
+        "fb.js",
+        "fb-reels.js"
       ],
       "run_at": "document_idle"
     },

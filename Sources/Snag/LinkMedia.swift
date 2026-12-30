@@ -26,7 +26,7 @@ enum LinkMedia {
     /// shared article never pays for a subprocess.
     private static let hosts: Set<String> = [
         "instagram.com", "tiktok.com", "youtube.com", "youtu.be", "vimeo.com",
-        "x.com", "twitter.com", "reddit.com", "facebook.com", "threads.net",
+        "x.com", "twitter.com", "reddit.com", "facebook.com", "fb.watch", "threads.net",
         "threads.com", "pinterest.com", "linkedin.com",
     ]
 
@@ -148,7 +148,7 @@ enum LinkMedia {
         if let info = all.first(where: { $0.lastPathComponent.hasSuffix(".info.json") }),
            let data = try? Data(contentsOf: info),
            let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
-            title = (obj["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            title = Self.title(from: obj)
             note = Self.note(from: obj, link: urlString)
             account = AccountInfo.from(ytdlp: obj, link: urlString)
             sound = SoundInfo.from(ytdlp: obj, link: urlString)
@@ -195,7 +195,7 @@ enum LinkMedia {
         for info in infos {
             guard let data = try? Data(contentsOf: info),
                   let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { continue }
-            if title == nil { title = (obj["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            if title == nil { title = Self.title(from: obj) }
             // The post's own caption, from whichever file has it (a carousel's
             // slides each repeat it, or only the post-level file does).
             if note == nil { note = Self.note(from: obj, link: urlString) }
@@ -216,6 +216,42 @@ enum LinkMedia {
         return (title, slides.sorted { $0.index < $1.index }.map(\.url), note, account)
     }
 
+    /// The post's title. Facebook's opens with its counts and closes with the
+    /// page's name ("14K views · 485 reactions | Caption… | Page"), and runs
+    /// to the whole caption: keep the start of the words, after the name, the
+    /// way the browser extension names a post.
+    static func title(from info: [String: Any]) -> String? {
+        guard let raw = (info["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        else { return nil }
+        let counts = #"^[\d.,]+[KMB]? (views|reactions|comments|shares)( · [\d.,]+[KMB]? (views|reactions|comments|shares))* \| "#
+        guard ((info["extractor_key"] as? String) ?? "").hasPrefix("Facebook"),
+              let head = raw.range(of: counts, options: .regularExpression) else { return raw }
+        var words = String(raw[head.upperBound...])
+        let who = ((info["uploader"] as? String) ?? "").trimmingCharacters(in: .whitespaces)
+        if !who.isEmpty, words.hasSuffix("| \(who)") {
+            words = String(words.dropLast(who.count + 2))
+        }
+        words = words.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let short = String(words.prefix(60)).trimmingCharacters(in: .whitespaces)
+        let name = [who, short].filter { !$0.isEmpty }.joined(separator: " — ")
+        return name.isEmpty ? raw : name
+    }
+
+    /// yt-dlp reads a reel through Facebook's mobile watch page and reports
+    /// that address; the reel's own is the one to keep. Other Facebook videos
+    /// only lose their tracking. Nil for anything that is not Facebook.
+    static func facebookLink(_ page: String) -> String? {
+        guard var c = URLComponents(string: page), let host = c.host?.lowercased(),
+              host == "facebook.com" || host.hasSuffix(".facebook.com") else { return nil }
+        let video = c.queryItems?.first { $0.name == "v" }?.value
+        if host == "m.facebook.com", c.path.hasPrefix("/watch"), let video, !video.isEmpty {
+            return "https://www.facebook.com/reel/\(video)"
+        }
+        let keep = (c.queryItems ?? []).filter { ["v", "story_fbid", "id", "fbid"].contains($0.name) }
+        c.queryItems = keep.isEmpty ? nil : keep
+        return c.string
+    }
+
     /// "Caption\n\n— @account\n\nlink", the same shape the browser extension
     /// writes, from a yt-dlp info file. Nil when the post says nothing.
     static func note(from info: [String: Any], link: String) -> String? {
@@ -230,7 +266,8 @@ enum LinkMedia {
         }
         let display = clean("uploader")
         let account = handle.map { "— @\($0)" } ?? (display.isEmpty ? "" : "— \(display)")
-        let page = clean("webpage_url").isEmpty ? link : clean("webpage_url")
+        let page = facebookLink(clean("webpage_url"))
+            ?? (clean("webpage_url").isEmpty ? link : clean("webpage_url"))
         guard !caption.isEmpty || !account.isEmpty else { return nil }
         return [caption, account, page].filter { !$0.isEmpty }.joined(separator: "\n\n")
     }

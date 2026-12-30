@@ -449,6 +449,32 @@ enum Library {
         }
     }
 
+    /// Videos saved before the VP9 decoder was switched on have no thumbnail.
+    static func fillMissingVideoThumbnailsOnce() {
+        let key = "snag.videoThumbs.vp9"
+        guard !UserDefaults.standard.bool(forKey: key) else { return }
+        DispatchQueue.global(qos: .utility).async {
+            let videos = (try? Database.shared.dbQueue.read { db in
+                try Item.filter(Column("type") == ItemType.video.rawValue)
+                    .filter(Column("deletedAt") == nil).fetchAll(db)
+            }) ?? []
+            var changed = 0
+            for item in videos where !FileManager.default.fileExists(atPath: thumbURL(for: item).path) {
+                guard let frame = bestVideoFrame(fileURL(for: item)) else { continue }
+                writePNG(frame, to: thumbURL(for: item))
+                let colors = paletteJSON(from: frame)
+                try? Database.shared.dbQueue.write { db in
+                    try db.execute(sql: "UPDATE item SET colors = ?, modifiedAt = ? WHERE id = ?",
+                                   arguments: [colors, Date(), item.id])
+                }
+                ThumbCache.shared.invalidate(item.id)
+                changed += 1
+            }
+            UserDefaults.standard.set(true, forKey: key)
+            if changed > 0 { Database.notifyChanged() }
+        }
+    }
+
     static func writePNG(_ image: NSImage, to url: URL) {
         guard let tiff = image.tiffRepresentation,
               let rep = NSBitmapImageRep(data: tiff),
